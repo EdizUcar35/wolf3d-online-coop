@@ -1,0 +1,2 @@
+CFLAGS ?= -g -m32 -O0
+LDFLAGS ?= -L/usr/lib32 -m32

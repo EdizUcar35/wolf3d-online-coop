@@ -1,0 +1,139 @@
+[done] - Flip players on horizontal splitscreen mode (player 1
+         should be displayed at the right).
+
+[done] - Do not restart level when a player dies and spawn backpack in
+  place of body, giving the player a chance to recover his ammo and
+  weapons. Included in this task is the separating of lives for each
+  player.
+  [done] - Fix bug where shooting dead BJ hurts his respawn.
+  [done] - Allow moving through dying bj.
+  [done] - Allow shooting through dying bj.
+  [done] - Fix backpack drop on dead body guard.
+  [done] - Animate death from player's perspective by lowering view.
+  [done] - No shooting or moving when dying.
+  [done] - Spawn backpack or 1-up when player dies.
+  [done] - Spawn dead BJ body when player dies.
+
+[done] - Picking up chaingun produced HUD weirdness near the mugshot of the
+  player who picked that up. No Alt+Tab's were used. Another BJ face
+  image appeared to the left of it (over the "lifes" cell)
+
+[done] - Missing player frames - SPR_BJ_MACHINEGUNATK4 (dir4) and
+  SPR_BJ_MACHINEGUNREADY (dir4)
+
+[done] - We have a lot of SS running around and dropping machineguns, but
+  if at least one players grab a machinegun (MP40), they stop
+  falling (for the other player to grab). And that's not great. A
+  simple weapon stay flag could do... or maybe something more
+  complex.
+
+[done] - I've found a place which can produce a guaranteed crash for you.
+  http://i46.tinypic.com/2gugoxw.png. This is the minimap of
+  E1M3(incomplete). I've marked a wall red in paint - originally,
+  this wall concealed a secret. Trying to open this secret in
+  SplitWolf will result in a instaneous crash without any messages
+  given.
+
+[done] - Load new sounds as WAV files.
+
+[done] - Loading a two player savegame with number of players set to 1
+  crashes for good. The game should recognize whenever the number of
+  players set is equal to number of players the savegame contains
+  and if theese are not equal, refuse to load the savegame. Or
+  manually set number of players to the correct value. Or anything.
+  Just not the crash.
+
+[done] - When one player is shooting while other activates the elevator -
+  next level that player starts with weapon shooting frame frozen.
+
+[done] - Damage flash does not show on undamaged player's screen.
+
+[done] - Animated BJ respawn effects.
+
+[rep?] - Starting a singleplayer game crashed for no reason. No messages
+  were given.
+
+[rep?] - B.J's strafing speed is godike if you strafe with the mouse.
+  Perhaps a maxspeed setting or delay in the code can address this.
+
+[rep?] - When a player dies, he is shown holding the machinegun regardless
+  of which weapon he was actually holding. Needs to be fixed.
+
+[rep?] - I've beaten just 3 levels and my score counter is already at
+  ~350,000! I fear it will break up when I'll be able to finish the
+  episode.
+
+[done] - Schabbs-controlled BJ.
+  [rep?] - Fix crash on SPR_BJ_STAND when many BJs respawned in E2M8.
+  [done] - Fix walk-through respawned BJ.
+  [done] - Knife version.
+  [done] - Pistol version.
+  [done] - Machine gun version.
+  [done] - Spawn backpack when BJ mutant dies.
+  [done] - Death by Schabbs serum causes BJ mutant spawn.
+
+[done] - Bosses like Schabbs do not face the player they are attacking.
+
+[canc] - More enemies, bosses and ammo in cooperative mode to increase the
+  game's difficulty.
+
+[rep?] - Fix "players getting stuck inside an elevator" bug.
+
+[canc] - We should consider a special crosshair when your pal is in your
+  line of fire.
+
+[canc] - Minimap in single player mode.
+
+[done] - Fix bug found in video where 2nd player is not drawn in death cam.
+
+[done] - Lack of "run" button for player 2 + consider making player running
+  a default for both players.
+
+[done] - Add support of all Wolf3D versions
+
+[done] - Show arm fallen on ground when killed.
+
+[done] - Fix crash on losing last life.
+
+[done] - Time cycle all players in intermission screen.
+
+[done] - Health levels in intermission screen.
+
+[done] - Gibbing death by chaingun or rocket attack.
+
+- Killing the guard in second room of E1M1 woke half of the level.
+  Similar things happened in some other places. And at least once I
+  was totally sure that all doors connecting the room where killing
+  took place with other rooms were closed.
+
+- Faster load times.
+
+- Crashing still occurs.
+
+- Alt+Tab is broken badly. Not only the graphical artifacts, but
+  random crashes as well.
+
+DEATHMATCH SUPPORT:
+
+- Menu option for setting the play-mode: cooperative or deathmatch.
+
+- Spawn players in random spots on the map if playing DM mode - being careful
+  not to spawn players in secret areas.
+
+- Grant all keys to players spawned in DM mode.
+
+- Do not spawn enemies if playing DM mode.
+
+- Menu option for setting how many lives you start with (default: 3).
+
+- New game menu allows you to choose any map (i.e., E1M1, E2M3, etc) in DM mode.
+
+- Elevator tile cannot be operated in DM mode.
+
+- The end level screen shows the winning player. It is triggered when all other
+  players have run out of lives.
+
+- Weapon and item respawn. Do we respawn treasure items? Does treasure have any
+  significance in DM mode?
+
+- Disable minimap in DM mode.
