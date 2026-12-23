@@ -1715,9 +1715,11 @@ void PlayLoop (void)
     if (demoplayback)
         IN_StartAck ();
 
+    NetSoundInit ();
     do
     {
         PollControls ();
+        lwNetSoundSim = 1;              // netplay sound placement (wl_game)
 
         //
         // actor thinking
@@ -1791,6 +1793,7 @@ void PlayLoop (void)
         }
 
         gamestate.TimeCount += tics;
+        lwNetSoundSim = 0;
 
         UpdateSoundLoc ();      // JAB
         if (screenfaded)

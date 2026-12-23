@@ -1586,7 +1586,10 @@ namespace Net               // lw_net.cpp: two-player netplay (lockstep, UDP)
     void FixedTics (void);
     void Exchange (void);
     void EndFrame (void);
+    void RestrictMenu (void);   // menu items that must stay off in netplay
 }
+extern int lwNetSoundSim;           // wl_game.cpp: netplay sound placement
+void NetSoundInit (void);
 
 
 int CalcPlayerWeaponShapeNum(void);

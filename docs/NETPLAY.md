@@ -28,7 +28,7 @@ per-player input and state (`_mp` variables).
 | 5 | UDP transport (`lw_net.cpp`, own small protocol over `lw_netsock.cpp`), host/join, 3-frame input delay, every packet repeats unconfirmed inputs, hash check every 35 frames, desync message, `net-log.txt` | **test version** (local tests: in sync with 15 % packet loss) |
 | 6 | Session control: same exe + data hash + options, host starts the level, shared spawn seed, game over returns to the lobby | todo |
 | 7 | Internet without a VPN: STUN + UDP hole punching with a copy-paste join code (`--netcode`, `--peer`); UPnP port mapping; optional relay server for CGNAT | **code + hole punching: test version**; UPnP / relay todo |
-| 8 | In-game menu (Host / Join / code), pacing at 35 Hz, release | todo |
+| 8 | 70 Hz, full screen with 4:3 aspect ("sharp bilinear" scaling), normal-size status bar, sounds heard from the local player, shared pause with a per-player settings menu; host/join menu in the game, release | **done** except the in-game host/join menu |
 
 ## Connecting across networks without Hamachi
 
@@ -118,3 +118,23 @@ prompts. Netplay always runs two players with the 2x1 layout at 1280x400
 internally; each window shows its own player. No menu, pause or saving in a
 session; F10 leaves. Options: `--netport N` (own UDP port, default 41500),
 `--netdelay N` (input delay in frames).
+
+## In a session
+
+- 70 frames per second (one tic per frame), input delay 5 frames (~71 ms).
+- ESC / gamepad Start / Pause travel in the input like any button, so both
+  games pause at the same frame. Whoever pressed it gets the menu (sound and
+  control settings; new/load/save game, view size and end game are off);
+  the other side sees "Player N is in the menu" and may open its own menu
+  with ESC. The game goes on when both are back. ESC in the main menu goes
+  back to the game instead of asking to quit.
+- Each window shows its own player, at 4:3 like a DOS monitor (`--noaspect`
+  for 16:10), scaled with whole-number nearest scaling followed by a smooth
+  fit to the window. Alt+Enter toggles full screen; the window starts
+  windowed while connecting and goes full screen when the game starts.
+- Sounds are heard from the local player: positional sounds are placed
+  relative to that player only, and sounds without a position that belong
+  to the other player (their gun, pickups, pain) come from where they are.
+- Things fixed for determinism along the way: the face animation no longer
+  checks which sound is playing (it uses the shared random numbers), the
+  quit question in the menu no longer uses them.

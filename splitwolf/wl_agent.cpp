@@ -353,8 +353,9 @@ int LWMP_DECL_VAR(facetimes, 0);
 
 void UpdateFace (void)
 {
-    // don't make demo depend on sound playback
-    if(demoplayback || demorecord)
+    // don't make demo (or netplay: sound differs per machine, and the
+    // face change below uses the shared random numbers) depend on sound
+    if(demoplayback || demorecord || Net::Active())
     {
         if(facetimes_mp > 0)
         {

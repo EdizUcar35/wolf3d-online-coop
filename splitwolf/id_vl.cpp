@@ -98,9 +98,20 @@ void	VL_SetVGAPlaneMode (void)
     title = "Wolfenstein 3D";
 #endif
 
+    // netplay: the window shows one player's view (see VL_Flip)
+    extern int lwNetView;
+    extern bool lwNetAspect;
+    int winW = LWMP_GetPhysicalScreenWidth(), winH = LWMP_GetPhysicalScreenHeight();
+    if (lwNetView >= 0)
+    {
+        winW /= 2;
+        if (lwNetAspect)
+            winH = winW * 3 / 4;
+    }
     window = SDL_CreateWindow(title, SDL_WINDOWPOS_UNDEFINED,
-                              SDL_WINDOWPOS_UNDEFINED, LWMP_GetPhysicalScreenWidth(),
-                              LWMP_GetPhysicalScreenHeight(), SDL_WINDOW_ALLOW_HIGHDPI
+                              SDL_WINDOWPOS_UNDEFINED, winW, winH,
+                              SDL_WINDOW_ALLOW_HIGHDPI
+                              | (lwNetView >= 0 ? SDL_WINDOW_RESIZABLE : 0)
                               | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if(!window)
     {
@@ -283,10 +294,13 @@ void VL_GetColor	(int color, int *red, int *green, int *blue)
 // but shows only its own player's part of the screen, scaled to the window.
 // -1 = show the whole screen (local split screen).
 int lwNetView = -1;
+// netplay: show the 320x200-based picture at 4:3 like a DOS monitor did
+// (pixels 1.2x taller than wide) instead of 16:10
+bool lwNetAspect = true;
 
 static bool NetViewRect (SDL_Rect *r)
 {
-    if (lwNetView < 0 || lwNetView >= LWMP_NUM_PLAYERS || LWMP_IsNonSplit ())
+    if (lwNetView < 0 || lwNetView >= LWMP_NUM_PLAYERS)
         return false;
     const int saved = LWMP_GetInstance ();
     LWMP_SetInstance (lwNetView);
@@ -313,15 +327,57 @@ void VL_Flip()
     SDL_Rect netRect;
     if (NetViewRect (&netRect))
     {
-        static bool resized = false;
-        if (!resized)       // window = one player's part of the screen
+        // "Sharp bilinear" scaling: blow the picture up by a whole number
+        // with hard pixels first, then scale that smoothly to the window.
+        // Pixels stay crisp and evenly sized at any window size, and the
+        // picture keeps its aspect ratio (black bars around it).
+        const int picW = netRect.w;
+        const int picH = lwNetAspect ? netRect.w * 3 / 4 : netRect.h;
+        int outW = 0, outH = 0;
+        SDL_GetRendererOutputSize (renderer, &outW, &outH);
+        SDL_Rect dst;
+        if ((int64_t) outW * picH > (int64_t) outH * picW)   // window wider
         {
-            SDL_SetWindowSize (window, netRect.w, netRect.h);
-            SDL_RenderSetLogicalSize (renderer, netRect.w, netRect.h);
-            resized = true;
+            dst.h = outH;
+            dst.w = (int) ((int64_t) outH * picW / picH);
         }
-        SDL_RenderClear (renderer);
-        SDL_RenderCopy (renderer, texture, &netRect, NULL);
+        else
+        {
+            dst.w = outW;
+            dst.h = (int) ((int64_t) outW * picH / picW);
+        }
+        dst.x = (outW - dst.w) / 2;
+        dst.y = (outH - dst.h) / 2;
+
+        static SDL_Texture *big = NULL;
+        static int bigK = 0;
+        int k = (dst.h + picH - 1) / picH;
+        if (k < 1) k = 1;
+        if (k > 8) k = 8;
+        if (k != bigK || !big)
+        {
+            if (big)
+                SDL_DestroyTexture (big);
+            SDL_SetTextureScaleMode (texture, SDL_ScaleModeNearest);
+            big = SDL_CreateTexture (renderer, SDL_PIXELFORMAT_ABGR8888,
+                SDL_TEXTUREACCESS_TARGET, picW * k, picH * k);
+            if (big)
+                SDL_SetTextureScaleMode (big, SDL_ScaleModeLinear);
+            bigK = k;
+        }
+        SDL_SetRenderDrawColor (renderer, 0, 0, 0, 255);
+        if (big && SDL_SetRenderTarget (renderer, big) == 0)
+        {
+            SDL_RenderCopy (renderer, texture, &netRect, NULL);
+            SDL_SetRenderTarget (renderer, NULL);
+            SDL_RenderClear (renderer);
+            SDL_RenderCopy (renderer, big, NULL, &dst);
+        }
+        else                // no render targets: plain scaling
+        {
+            SDL_RenderClear (renderer);
+            SDL_RenderCopy (renderer, texture, &netRect, &dst);
+        }
     }
     else
         SDL_RenderCopy(renderer, texture, NULL, NULL);

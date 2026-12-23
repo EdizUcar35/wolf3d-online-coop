@@ -192,9 +192,44 @@ SetSoundLoc(fixed gx,fixed gy,int maxTileDist)
 =
 ==========================
 */
+// Netplay: sounds are heard from the local player only. The view
+// variables are borrowed for that and put back, so nothing else changes.
+extern short viewangle, midangle, focaltx, focalty, viewtx, viewty;
+struct NetListener
+{
+    bool active;
+    int instance;
+    short angle, mid, ftx, fty, vtx, vty;
+    fixed vx, vy, vsin, vcos;
+
+    NetListener () : active (lwNetView >= 0 && lwNetView < LWMP_NUM_PLAYERS)
+    {
+        if (!active)
+            return;
+        instance = LWMP_GetInstance ();
+        angle = viewangle; mid = midangle; ftx = focaltx; fty = focalty;
+        vtx = viewtx; vty = viewty; vx = viewx; vy = viewy;
+        vsin = viewsin; vcos = viewcos;
+        LWMP_SetInstance (lwNetView);
+        CalcViewVariables ();
+    }
+    ~NetListener ()
+    {
+        if (!active)
+            return;
+        viewangle = angle; midangle = mid; focaltx = ftx; focalty = fty;
+        viewtx = vtx; viewty = vty; viewx = vx; viewy = vy;
+        viewsin = vsin; viewcos = vcos;
+        LWMP_SetInstance (instance);
+    }
+};
+
 int PlaySoundLocGlobal(word s,fixed gx,fixed gy,int objId)
 {
-    SetSoundLoc(gx, gy, SD_SoundTileDist((soundnames)s));
+    {
+        NetListener listener;
+        SetSoundLoc(gx, gy, SD_SoundTileDist((soundnames)s));
+    }
     const int fadeInMs = SD_SoundFadeInMs((soundnames)s);
     SD_PositionSound(leftchannel, rightchannel, channeldist, fadeInMs);
 
@@ -250,6 +285,15 @@ void UpdateSoundLoc(void)
             int c;
             int leftchan = 0, rightchan = 0, distchan = 255;
 
+            if (lwNetView >= 0 && lwNetView < LWMP_NUM_PLAYERS)
+            {
+                NetListener listener;       // netplay: our player only
+                SetSoundLoc(soundpos->globalsoundx,
+                    soundpos->globalsoundy, soundpos->maxTileDist);
+                SD_SetPosition(i, leftchannel, rightchannel, channeldist);
+                continue;
+            }
+
             for (LWMP_REPEAT(c))
             {
                 CalcViewVariables();
@@ -266,6 +310,28 @@ void UpdateSoundLoc(void)
             SD_SetPosition(i, leftchan, rightchan, distchan);
         }
     }
+}
+
+// Netplay: a sound without a position (pickups, own gun, pain) that
+// belongs to the other player is played at that player's position, so it
+// sounds from where they are instead of in your ears. Set while the play
+// loop simulates (lwNetSoundSim), when the LWMP instance is the player
+// the event belongs to.
+int lwNetSoundSim = 0;
+
+static int NetSoundHook (soundnames s)
+{
+    if (!lwNetSoundSim || lwNetView < 0 || LWMP_GetInstance () == lwNetView)
+        return -1;
+    objtype *p = player_mp;
+    if (!p)
+        return -1;
+    return PlaySoundLocGlobal (s, p->x, p->y, (int) (p - objlist) + 1);
+}
+
+void NetSoundInit (void)
+{
+    SD_NetSoundHook = lwNetView >= 0 ? NetSoundHook : NULL;
 }
 
 /*

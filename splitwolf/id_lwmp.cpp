@@ -3028,10 +3028,15 @@ int LWMP_GetPhysicalScreenHeight(void)
 int LWMP_GetVirtualScreenX(void)
 {
     int x1 = 0;
+    int inst = LWMP_GetInstance();
 
     if (lwmp.nonSplit > 0)
     {
-        return x1;
+        // netplay: full-screen pictures (menus, intermission, messages) go
+        // into the local player's view, the only part the window shows
+        if (lwNetView < 0)
+            return x1;
+        inst = lwNetView;
     }
 
     switch (lwmp.layout)
@@ -3039,20 +3044,20 @@ int LWMP_GetVirtualScreenX(void)
     case LWMP_LAYOUT_1x1:
         break;
     case LWMP_LAYOUT_2x1:
-        x1 = (1 - LWMP_GetInstance()) * LWMP_GetVirtualScreenWidth();
+        x1 = (1 - inst) * LWMP_GetVirtualScreenWidth();
         break;
     case LWMP_LAYOUT_1x2:
         break;
     case LWMP_LAYOUT_3x1:
-        x1 = LWMP_GetInstance() * LWMP_GetVirtualScreenWidth();
+        x1 = inst * LWMP_GetVirtualScreenWidth();
         break;
     case LWMP_LAYOUT_1x3:
         break;
     case LWMP_LAYOUT_2x2:
-        x1 = (LWMP_GetInstance() % 2) * LWMP_GetVirtualScreenWidth();
+        x1 = (inst % 2) * LWMP_GetVirtualScreenWidth();
         break;
     case LWMP_LAYOUT_4x1:
-        x1 = LWMP_GetInstance() * LWMP_GetVirtualScreenWidth();
+        x1 = inst * LWMP_GetVirtualScreenWidth();
         break;
     case LWMP_LAYOUT_1x4:
         break;
@@ -3065,7 +3070,7 @@ int LWMP_GetVirtualScreenY(void)
 {
     int y1 = 0;
 
-    if (lwmp.nonSplit > 0)
+    if (lwmp.nonSplit > 0 && lwNetView < 0)
     {
         return y1;
     }
@@ -3102,7 +3107,7 @@ int LWMP_GetVirtualScreenWidth(void)
     int width;
 
     width = lwmp.resWidth;
-    if (lwmp.nonSplit > 0)
+    if (lwmp.nonSplit > 0 && lwNetView < 0)
     {
         return width;
     }
@@ -3139,7 +3144,7 @@ int LWMP_GetVirtualScreenHeight(void)
     int height;
 
     height = lwmp.resHeight;
-    if (lwmp.nonSplit > 0)
+    if (lwmp.nonSplit > 0 && lwNetView < 0)
     {
         return height;
     }
@@ -3385,9 +3390,16 @@ int LWMP_GetVirtualCoordH(int h)
     return (h * LWMP_GetVirtualScreenHeight()) / MaxY;
 }
 
+extern int lwNetView;
+
 int LWMP_StatusLines(void)
 {
     int sl = STATUSLINES;
+
+    // netplay: each window shows one player's full-size view, so the status
+    // bar keeps its normal height (the 2x1 layout halves it for split screen)
+    if (lwNetView >= 0)
+        return sl;
 
     switch (lwmp.layout)
     {
@@ -3571,6 +3583,8 @@ void LWMP_PushMatrixCombinedHUD(void)
 void LWMP_PushMatrixStatusBar(void)
 {
     LWMP_PushMatrixIdent();
+    if (lwNetView >= 0)         // netplay: normal status bar (see above)
+        return;
 
     switch (lwmp.layout)
     {

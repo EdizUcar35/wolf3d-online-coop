@@ -26,6 +26,8 @@
 #include "lw_netcmd.h"
 
 extern int rndindex;
+void WriteConfig (void);
+extern bool lwNetAspect;        // id_vl.cpp
 extern statetype s_grdstand;
 extern int param_difficulty;
 extern int param_tedlevel;
@@ -33,9 +35,11 @@ extern GameMode::e param_defaultgamemode;
 
 namespace Net
 {
-    enum { PROTOCOL = 1, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
-           HASH_EVERY = 35, HASHRING = 64, FRAME_TICS = 2 };
-    enum PacketType { P_HELLO = 1, P_WELCOME, P_GO, P_CMD, P_PING, P_BYE };
+    // 70 frames per second: one Wolf3D tic per frame, like the original game
+    enum { PROTOCOL = 2, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
+           HASH_EVERY = 35, HASHRING = 64, FRAME_TICS = 1 };
+    enum PacketType { P_HELLO = 1, P_WELCOME, P_GO, P_CMD, P_PING, P_BYE,
+                      P_PAUSE };
     enum Welcome { WS_OK = 0, WS_PROTOCOL, WS_BUILD, WS_DATA, WS_FULL };
     static const uint32_t MAGIC = 0x314e5753;      // "SWN1"
 
@@ -46,10 +50,22 @@ namespace Net
     static int port = DEFAULT_PORT; // host's port (joining side: the target)
     static int localPort = -1;      // our UDP port (default: DEFAULT_PORT)
     static bool codeMode = false;
-    static int delay = 3;           // input delay in frames (35 Hz)
+    static bool wantFullscreen = false;
+    static int delay = 5;           // input delay in frames (70 Hz: ~71 ms)
 
     static NetAddr peer;
     static bool connected = false;
+
+    // shared pause: either player's ESC / Pause stops both games at the
+    // same frame (it travels in the input like any other button)
+    static uint32_t prevButtons[2];
+    static int pauseRequest = 0;            // bit 2*player: menu, +1: pause
+    static int pauseSeq = 0;                // pauses so far (same on both)
+    static int resumedSeq = 0;              // last pause we have left
+    static int remotePauseSeq = 0;          // last pause state the other
+    static int remotePauseReady = 0;        // side sent (ready = not in menu)
+    static int remoteResumedSeq = 0;        // other side has left pause no.
+    static SDL_atomic_t pauseWire;          // 0 or (seq << 1) | ready
     static int localIndex = 0;
     static FILE *logf = NULL;
 
@@ -231,8 +247,17 @@ namespace Net
     {
         while (SDL_AtomicGet (&threadRun))
         {
-            SDL_Delay (250);
-            if (connected && (int) SDL_GetTicks () - SDL_AtomicGet (&lastSendMs) > 1000)
+            SDL_Delay (200);
+            const int pw = SDL_AtomicGet (&pauseWire);
+            if (connected && pw)            // paused: tell the other side
+            {                               // (also while a menu is open)
+                Buf b;
+                Start (b, P_PAUSE);
+                b.u32 ((uint32_t) (pw >> 1));
+                b.u8 ((uint8_t) (pw & 1));
+                Send (b);
+            }
+            else if (connected && (int) SDL_GetTicks () - SDL_AtomicGet (&lastSendMs) > 1000)
             {
                 Buf b;
                 Start (b, P_PING);
@@ -564,6 +589,11 @@ namespace Net
                 localPort = atoi (argv[i]);
             return true;
         }
+        if (!strcmp (argv[i], "--noaspect"))     // netplay: 16:10 pixels
+        {
+            lwNetAspect = false;
+            return true;
+        }
         if (!strcmp (argv[i], "--netcode"))
         {
             codeMode = true;
@@ -633,6 +663,19 @@ namespace Net
         LWMP_SetNumPlayers (2);
         LWMP_SetLayout ("2x1");
         LWMP_SetResolution (1280, 400);
+        // the window shows only our player (host = player 1, joining
+        // side = player 2); set now so the window and the status bar
+        // are sized for it from the start (same on both machines)
+        lwNetView = role == R_HOST ? 0 : 1;
+
+        // open in a window while connecting (status in the title bar), go
+        // full screen once the session starts (unless --windowed)
+        wantFullscreen = fullscreen;
+        if (wantFullscreen)
+        {
+            fullscreen = false;
+            forcegrabmouse = true;          // mouse look as in full screen
+        }
     }
 
     static void ApplySettings (const Settings &s)
@@ -846,6 +889,8 @@ namespace Net
         frameBase = SDL_GetTicks ();
         paceFrame = 0;
         Title ("SplitWolf netplay - player %d", localIndex + 1);
+        if (wantFullscreen && window)
+            SDL_SetWindowFullscreen (window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 #ifdef NET_TEST
         monkeySeed = 1000 + localIndex * 7777;
 #endif
@@ -921,6 +966,7 @@ namespace Net
         }
         b.u32 ((uint32_t) lastHashFrame);
         b.u32 (lastHash);
+        b.u32 ((uint32_t) resumedSeq);
         Send (b);
     }
 
@@ -940,6 +986,19 @@ namespace Net
             lastRecvMs = SDL_GetTicks ();
             if (type == P_BYE)
                 Fail ("Netplay: the other player left the game.");
+            if (type == P_PAUSE)
+            {
+                int seq = (int) r.u32 ();
+                int ready = r.u8 ();
+                if (r.bad)
+                    continue;
+                if (seq >= remotePauseSeq)
+                {
+                    remotePauseSeq = seq;
+                    remotePauseReady = ready;
+                }
+                continue;
+            }
             if (type != P_CMD)
                 continue;
             int ack = (int) r.u32 ();
@@ -970,10 +1029,13 @@ namespace Net
                 peerHash[slot] = h;
                 CheckHash (slot);
             }
+            int rs = (int) r.u32 ();
+            if (!r.bad && rs > remoteResumedSeq)
+                remoteResumedSeq = rs;
         }
     }
 
-    // CalcTics in netplay: a fixed step, paced to 35 frames per second.
+    // CalcTics in netplay: a fixed step, paced to 70 frames per second.
     // Also used by loops outside the play loop that time themselves.
     void FixedTics (void)
     {
@@ -1040,11 +1102,19 @@ namespace Net
         if (move < -100 * FRAME_TICS) move = -100 * FRAME_TICS;
         mine.turn = (int16_t) turn;
         mine.move = (int16_t) move;
-        mine.buttons &= ~((1u << bt_esc) | (1u << bt_pause));
 #ifdef NET_TEST
         if (getenv ("NETT_MONKEY"))
             mine = MonkeyCmd ();
 #endif
+        // ESC (keyboard; the gamepad's menu button is bt_esc already) and
+        // the Pause key travel in the command: both games pause together
+        if (Keyboard[sc_Escape])
+            mine.buttons |= 1u << bt_esc;
+        if (Paused)
+        {
+            mine.buttons |= 1u << bt_pause;
+            Paused = false;
+        }
 
         const int target = frame + delay;
         while (localTop < target)               // normally exactly one
@@ -1086,6 +1156,16 @@ namespace Net
             const int i = LWMP_GetInstance ();
             NetCmd cmd = i == localIndex ? localCmd[frame % RING]
                                          : remoteCmd[frame % RING];
+            if (i < 2)
+            {
+                const uint32_t pressed = cmd.buttons & ~prevButtons[i];
+                prevButtons[i] = cmd.buttons;
+                if (pressed & (1u << bt_esc))
+                    pauseRequest |= 1 << (i * 2);
+                if (pressed & (1u << bt_pause))
+                    pauseRequest |= 1 << (i * 2 + 1);
+            }
+            cmd.buttons &= ~((1u << bt_esc) | (1u << bt_pause));
             NetCmd_Apply (cmd);
         }
         frame++;
@@ -1149,6 +1229,142 @@ namespace Net
         return hv;
     }
 
+    //----------------------------------------------------------------------
+    // shared pause and menu
+
+    // Things in the menu that would change the game for one side only
+    // (new/load/save game, view size, end game) are switched off.
+    void RestrictMenu (void)
+    {
+        if (!connected)
+            return;
+        MainMenu[newgame].active = 0;
+        MainMenu[loadgame].active = 0;
+        MainMenu[savegame].active = 0;
+        MainMenu[changeview].active = 0;
+        MainMenu[viewscores].active = 0;        // "End Game"
+        if (!MainMenu[MainItems.curpos].active)
+            MainItems.curpos = backtodemo;      // cursor on "Back to Game"
+    }
+
+    static void SetPauseWire (bool ready)
+    {
+        SDL_AtomicSet (&pauseWire, (pauseSeq << 1) | (ready ? 1 : 0));
+    }
+
+    static void PauseMessage (const char *text)
+    {
+        int c;
+        ClearMemory ();
+        CA_CacheGrChunk (STARTFONT + 1);
+        for (LWMP_NONSPLIT(c))
+        {
+            WindowX = 0;
+            WindowY = 0;
+            WindowW = 320;
+            WindowH = 160;          // centred over the 3D view
+            Message (text);
+        }
+        UNCACHEGRCHUNK (STARTFONT + 1);
+        VW_UpdateScreen ();
+    }
+
+    static void LocalMenu (void)
+    {
+        SetPauseWire (false);
+        ClearMemory ();
+        VW_FadeOut ();
+        US_ControlPanel (sc_Escape);
+        WriteConfig ();                     // keep changed controls
+        SETFONTCOLOR (0, 15);
+        IN_ClearKeysDown ();
+        VW_FadeOut ();
+        if (viewsize != 21)
+            DrawPlayScreen ();
+        VW_FadeIn ();
+        SetPauseWire (true);
+    }
+
+    static void PauseSession (int request)
+    {
+        pauseSeq++;
+        const int me = localIndex;
+        const bool myMenu = (request >> (me * 2)) & 1;
+        const bool myPause = (request >> (me * 2 + 1)) & 1;
+        Log ("pause %d at frame %d (request %x)", pauseSeq, frame, request);
+        int c;
+
+        const int lastoffs = StopMusic ();
+        if (myMenu)
+            LocalMenu ();
+        else if (myPause)
+        {
+            SetPauseWire (false);
+            for (LWMP_NONSPLIT(c))
+            {
+                LatchDrawPic (20 - 4, 80 - 2 * 8, PAUSEDPIC);
+            }
+            VW_UpdateScreen ();
+            IN_ClearKeysDown ();
+            for (;;)                        // any key or button goes on
+            {
+                Pump ();
+                Receive ();
+                if (LastScan != sc_None ||
+                    (IN_JoyPresent (0) && IN_JoyButtons (0)))
+                    break;
+                SDL_Delay (5);
+            }
+            IN_ClearKeysDown ();
+        }
+        SetPauseWire (true);
+
+        // wait until the other side is done too
+        uint32_t lastDraw = 0;
+        int shown = -1;
+        for (;;)
+        {
+            Receive ();
+            if (remoteResumedSeq >= pauseSeq ||
+                (remotePauseSeq == pauseSeq && remotePauseReady))
+                break;
+            const int inMenu = remotePauseSeq == pauseSeq && !remotePauseReady;
+            const uint32_t now = SDL_GetTicks ();
+            if (inMenu != shown || now - lastDraw > 3000)
+            {
+                char text[160];
+                snprintf (text, sizeof (text),
+                    "PAUSED\n\nPlayer %d %s\n\nESC: your own settings",
+                    2 - me, inMenu ? "is in the menu." : "paused the game.");
+                PauseMessage (text);
+                shown = inMenu;
+                lastDraw = now;
+            }
+            if (now - lastRecvMs > 60000)
+                Fail ("Netplay: lost the connection to the other player.");
+            Pump ();
+            if (Keyboard[sc_Escape])
+            {
+                LocalMenu ();
+                shown = -1;
+            }
+            SDL_Delay (5);
+        }
+
+        resumedSeq = pauseSeq;
+        SDL_AtomicSet (&pauseWire, 0);
+        IN_ClearKeysDown ();
+        if (viewsize != 21)
+            DrawPlayScreen ();
+        ContinueMusic (lastoffs);
+        if (MousePresent && IN_IsInputGrabbed ())
+            IN_CenterMouse ();
+        frameBase = SDL_GetTicks () - paceFrame * (1000.0 * FRAME_TICS / 70.0);
+        lastRecvMs = SDL_GetTicks ();
+        SendCmds ();
+        Log ("pause %d over", pauseSeq);
+    }
+
     // Once per simulated frame, at the end of the play loop step.
     void EndFrame (void)
     {
@@ -1175,5 +1391,23 @@ namespace Net
         }
         if (Keyboard[sc_F10])
             Fail ("Netplay: you left the game.");
+
+        // Alt+Enter: switch between window and full screen (local only)
+        static bool altEnterHeld = false;
+        const bool altEnter = Keyboard[sc_Alt] && Keyboard[sc_Enter];
+        if (altEnter && !altEnterHeld && window)
+        {
+            const bool full = (SDL_GetWindowFlags (window) &
+                SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+            SDL_SetWindowFullscreen (window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+        }
+        altEnterHeld = altEnter;
+
+        if (pauseRequest)
+        {
+            const int r = pauseRequest;
+            pauseRequest = 0;
+            PauseSession (r);
+        }
     }
 }

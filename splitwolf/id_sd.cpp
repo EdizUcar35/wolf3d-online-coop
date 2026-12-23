@@ -1199,9 +1199,14 @@ SD_Shutdown(void)
 //              sound to be played. Each channel ranges from 0 to 15.
 //
 ///////////////////////////////////////////////////////////////////////////
+// netplay (wl_game.cpp): decides where a sound without a position is heard
+int (*SD_NetSoundHook) (soundnames sound) = NULL;
+static bool NetSoundPositioned = false;
+
 void
 SD_PositionSound(int leftvol,int rightvol,int distance,int fadeInMs)
 {
+    NetSoundPositioned = true;
     LeftPosition = leftvol;
     RightPosition = rightvol;
     ChannelDist = distance;
@@ -1235,6 +1240,14 @@ SD_PlaySound(soundnames sound)
         }
         return 0;
     }
+
+    if (!NetSoundPositioned && SD_NetSoundHook)
+    {
+        const int r = SD_NetSoundHook (sound);  // may play it positioned
+        if (r >= 0)
+            return (boolean) r;
+    }
+    NetSoundPositioned = false;
 
     lp = LeftPosition;
     rp = RightPosition;

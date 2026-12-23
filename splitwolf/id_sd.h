@@ -161,6 +161,7 @@ extern  void    SD_Startup(void),
 extern  int     SD_GetChannelForDigi(int which);
 extern  void    SD_PositionSound(int leftvol,int rightvol,int distance,int fadeInMs);
 extern  boolean SD_PlaySound(soundnames sound);
+extern  int (*SD_NetSoundHook) (soundnames sound);
 extern  void    SD_SetPosition(int channel, int leftvol, int rightvol, int distance);
 extern  void    SD_StopSound(void),
                 SD_WaitSoundDone(void);

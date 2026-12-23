@@ -16,8 +16,8 @@ if "%DIF%"=="1" set DIFARG=--easy
 if "%DIF%"=="3" set DIFARG=--hard
 echo.
 echo Simdi CODE gorunecek: arkadasina gonder, onunkini buraya yapistir.
-echo Bu pencereyi kapatma. Oyundan cikis: F10
-splitwolf-wolf3d.exe --host --tedlevel %LEVEL% %DIFARG% --windowed
+echo Bu pencereyi kapatma. Oyunda: ESC menu (ikiniz de durur), Alt+Enter pencere/tam ekran, F10 cikis
+splitwolf-wolf3d.exe --host --tedlevel %LEVEL% %DIFARG%
 if errorlevel 1 (
   echo.
   echo Oyun hata ile kapandi. net-log.txt ve net-code.txt dosyalarini Claude'a gonder.
