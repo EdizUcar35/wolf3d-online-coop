@@ -227,7 +227,7 @@ void LW_DrawOverlayMap (void)
         return;
 
 #ifdef SW_TEST
-    static const bool showAll = getenv ("WELT_MAPALL") != NULL;  // tests
+    static const bool showAll = getenv ("SW_MAPALL") != NULL;  // tests
 #else
     static const bool showAll = false;
 #endif
