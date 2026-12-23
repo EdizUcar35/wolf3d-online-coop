@@ -1338,6 +1338,8 @@ void ClearPaletteShifts (void)
 
 void StartBonusFlash (void)
 {
+    if (lwNetView >= 0 && LWMP_GetInstance () != lwNetView)
+        return;             // netplay: only our own pickups flash
 #ifdef USE_SPLITBONUSFLASH
     bonuscount_mp = NUMWHITESHIFTS * WHITETICS;  // white shift palette
 #else
@@ -1356,6 +1358,8 @@ void StartBonusFlash (void)
 
 void StartDamageFlash (int damage)
 {
+    if (lwNetView >= 0 && LWMP_GetInstance () != lwNetView)
+        return;             // netplay: only our own damage flashes
 #ifdef USE_SPLITBONUSFLASH
     damagecount_mp += damage;
     damagecount_mp = std::min(damagecount_mp, (NUMREDSHIFTS - 1) * 10);

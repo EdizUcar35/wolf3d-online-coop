@@ -138,3 +138,26 @@ session; F10 leaves. Options: `--netport N` (own UDP port, default 41500),
 - Things fixed for determinism along the way: the face animation no longer
   checks which sound is playing (it uses the shared random numbers), the
   quit question in the menu no longer uses them.
+
+## Co-op rules, map and saves (both repositories)
+
+- Lives: 3 per player (no more infinite lives in co-op). A player who dies
+  with none left ends the level for everybody: it restarts, lives back to 3.
+- Keys are shared: whoever picks one up, everybody has it; nobody loses
+  keys by dying (respawning players keep them).
+- Overlay map (`lw_overlay.cpp`) in the top right of each view: explored
+  rooms (SplitWolf's minimap reveal data), players as arrows, keys on the
+  floor, and the other players' health and ammo. Tab toggles it locally.
+- Damage and pickup flashes only show for your own player in netplay.
+- No vsync in netplay (70 Hz on a 60 Hz screen made both games stutter);
+  after a wait for the other player the game carries on instead of running
+  frames back to back. `net-log.txt` gets a line every 10 s with waits and
+  round-trip time.
+- Saves: "Save Game" in the pause menu writes the save on both PCs
+  (`netgame0`-`netgame9`, kept apart from split-screen saves because the
+  view layout is stored in them). The host can start from a save
+  (`--loadslot N`); the joining PC receives the host's file before the
+  session starts, so both load the same bytes.
+- Fixed in SplitWolf's loader: with two or more players the first player's
+  list link came from the file, so a save loaded in a new run crashed; on
+  64-bit builds only one of the two links was skipped for other actors.

@@ -9039,7 +9039,9 @@ namespace InfiniteLivesMode
 {
     bool enabled(void)
     {
-        return LWMP_NUM_PLAYERS > 1 && !InstagibMode::enabled();
+        // co-op keeps the usual lives counter: 3 each; a player who dies
+        // with none left ends the level for both (it restarts, lives 3)
+        return false;
     }
 }
 

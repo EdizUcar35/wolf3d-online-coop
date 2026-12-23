@@ -1587,7 +1587,12 @@ namespace Net               // lw_net.cpp: two-player netplay (lockstep, UDP)
     void Exchange (void);
     void EndFrame (void);
     void RestrictMenu (void);   // menu items that must stay off in netplay
+    void SavedGame (int slot, const char *title);   // menu saved a game
+    const char *LoadPath (void);    // session starts from this save, or NULL
 }
+void NetUseSaveSlots (void);        // wl_menu.cpp
+const char *NetSavePath (int slot);
+void NetWriteSave (int slot, const char *title);
 extern int lwNetSoundSim;           // wl_game.cpp: netplay sound placement
 void NetSoundInit (void);
 

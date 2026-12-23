@@ -123,7 +123,11 @@ void	VL_SetVGAPlaneMode (void)
 #ifdef SW_TEST
     renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);   // headless tests
 #else
-    renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_ACCELERATED);
+    // netplay runs a fixed 70 frames per second; waiting for the monitor's
+    // refresh (60 Hz on many screens) would hold every frame back and make
+    // both games stutter, so no vsync there
+    renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED
+        | (lwNetView >= 0 ? 0 : SDL_RENDERER_PRESENTVSYNC));
 #endif
     if(!renderer)
     {

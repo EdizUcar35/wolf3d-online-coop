@@ -3256,6 +3256,17 @@ void LWMP_ThreeDRefresh(void)
 #endif
     }
 
+    {
+        // co-op overlay map (lw_overlay.cpp), each player's own corner
+        extern void LW_OverlayKeys (void);
+        extern void LW_DrawOverlayMap (void);
+        LW_OverlayKeys ();
+        for (LWMP_REPEAT(c))
+        {
+            LW_DrawOverlayMap ();
+        }
+    }
+
 #ifndef REMDEBUG
     if (fpscounter)
     {

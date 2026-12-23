@@ -5,6 +5,9 @@ echo ==================================================
 echo  Wolf3D Online Co-op - HOST (oyuncu 1)
 echo ==================================================
 echo.
+set SLOT=
+set /p SLOT=Kayit yuklensin mi? Slot numarasi (0-9), yeni oyun icin bos birak: 
+if not "%SLOT%"=="" goto load
 set EP=
 set /p EP=Bolum (1-6, bos birakirsan 1): 
 if "%EP%"=="" set EP=1
@@ -14,10 +17,15 @@ set /p DIF=Zorluk (1 kolay, 2 normal, 3 zor; bos = 2):
 set DIFARG=--normal
 if "%DIF%"=="1" set DIFARG=--easy
 if "%DIF%"=="3" set DIFARG=--hard
+set ARGS=--tedlevel %LEVEL% %DIFARG%
+goto run
+:load
+set ARGS=--loadslot %SLOT%
+:run
 echo.
 echo Simdi CODE gorunecek: arkadasina gonder, onunkini buraya yapistir.
-echo Bu pencereyi kapatma. Oyunda: ESC menu (ikiniz de durur), Alt+Enter pencere/tam ekran, F10 cikis
-splitwolf-wolf3d.exe --host --tedlevel %LEVEL% %DIFARG%
+echo Bu pencereyi kapatma. Oyunda: ESC menu (ikiniz de durur), Tab harita, Alt+Enter pencere/tam ekran, F10 cikis
+splitwolf-wolf3d.exe --host %ARGS%
 if errorlevel 1 (
   echo.
   echo Oyun hata ile kapandi. net-log.txt ve net-code.txt dosyalarini Claude'a gonder.

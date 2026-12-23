@@ -1825,6 +1825,7 @@ CP_SaveGame (int quick)
             fseek (file, 32, SEEK_SET);
             SaveTheGame (file, 0, 0);
             fclose (file);
+            Net::SavedGame (which, input);     // netplay: other PC too
 
 #ifdef _arch_dreamcast
             DC_SaveToVMU(name, input);
@@ -1901,6 +1902,7 @@ CP_SaveGame (int quick)
                 SaveTheGame (file, LSA_X + 8, LSA_Y + 5);
 
                 fclose (file);
+                Net::SavedGame (which, input);  // netplay: other PC too
 
 #ifdef _arch_dreamcast
                 DC_SaveToVMU(name, input);
@@ -4277,6 +4279,50 @@ SetupControlPanel (void)
 // SEE WHICH SAVE GAME FILES ARE AVAILABLE & READ STRING IN
 //
 ////////////////////////////////////////////////////////////////////
+void SetupSaveGames();
+
+// Netplay (lw_net.cpp): saves of a session are kept apart from split-screen
+// saves (the view layout is stored in them): "netgame0.wl6" ...
+void NetUseSaveSlots (void)
+{
+    memcpy (SaveName, "netgame", 7);
+    memset (SaveGamesAvail, 0, sizeof (SaveGamesAvail));
+    memset (SaveGameNames, 0, sizeof (SaveGameNames));
+    SetupSaveGames ();
+}
+
+const char *NetSavePath (int slot)
+{
+    static char path[300];
+    char name[13];
+    strcpy (name, SaveName);
+    name[7] = '0' + slot;
+    if (configdir[0])
+        snprintf (path, sizeof (path), "%s/%s", configdir, name);
+    else
+        strcpy (path, name);
+    return path;
+}
+
+// the other player saved: write the same save here (same game state)
+void NetWriteSave (int slot, const char *title)
+{
+    char input[32];
+    memset (input, 0, sizeof (input));
+    strncpy (input, title, 31);
+    const char *path = NetSavePath (slot);
+    unlink (path);
+    FILE *file = fopen (path, "wb");
+    if (!file)
+        return;
+    fwrite (input, 32, 1, file);
+    fseek (file, 32, SEEK_SET);
+    SaveTheGame (file, 0, 0);
+    fclose (file);
+    SaveGamesAvail[slot] = 1;
+    strcpy (&SaveGameNames[slot][0], input);
+}
+
 void SetupSaveGames()
 {
     char name[13];

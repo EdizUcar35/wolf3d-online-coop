@@ -650,7 +650,14 @@ boolean LoadTheGame(FILE *file,int x,int y)
     DiskFlopAnim(x,y);
     for (LWMP_REPEAT(c))
     {
+        // keep this run's list links: the file has the links of the run
+        // that saved it (with two or more players the first player's
+        // "next" was never repaired, so a save loaded in a new run of the
+        // game crashed)
+        objtype *next = player_mp->next, *prev = player_mp->prev;
         fread (player_mp,sizeof(*player_mp),1,file);
+        player_mp->next = next;
+        player_mp->prev = prev;
         player_mp->state=(statetype *) ((uintptr_t)player_mp->state+(uintptr_t)&s_player);
     }
 
@@ -662,8 +669,8 @@ boolean LoadTheGame(FILE *file,int x,int y)
             break;
         GetNewActor ();
         nullobj.state=(statetype *) ((uintptr_t)nullobj.state+(uintptr_t)&s_grdstand);
-        // don't copy over the links
-        memcpy (newobj,&nullobj,sizeof(nullobj)-8);
+        // don't copy over the links (both pointers, also on 64-bit builds)
+        memcpy (newobj,&nullobj,offsetof(objtype, next));
     }
 
     DiskFlopAnim(x,y);
@@ -1726,7 +1733,24 @@ static void DemoLoop(void)
 
     // netplay: connect first, the host's settings decide the level
     if (Net::Enabled ())
+    {
         Net::Connect ();
+        if (Net::LoadPath ())           // the host started from a save
+        {
+            FILE *file = fopen (Net::LoadPath (), "rb");
+            if (!file)
+                Quit ("Netplay: cannot open %s", Net::LoadPath ());
+            fseek (file, 32, SEEK_SET);
+            param_nowait = true;
+            EnableEndGameMenuItem ();
+            loadedgame = true;
+            LoadTheGame (file, 0, 0);
+            fclose (file);
+            GameLoop ();
+            Net::Shutdown ();
+            Quit (NULL);
+        }
+    }
 
     //
     // check for launch from ted

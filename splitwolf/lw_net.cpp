@@ -36,10 +36,10 @@ extern GameMode::e param_defaultgamemode;
 namespace Net
 {
     // 70 frames per second: one Wolf3D tic per frame, like the original game
-    enum { PROTOCOL = 2, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
+    enum { PROTOCOL = 3, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
            HASH_EVERY = 35, HASHRING = 64, FRAME_TICS = 1 };
     enum PacketType { P_HELLO = 1, P_WELCOME, P_GO, P_CMD, P_PING, P_BYE,
-                      P_PAUSE };
+                      P_PAUSE, P_SAVE, P_FILEREQ, P_FILEDATA };
     enum Welcome { WS_OK = 0, WS_PROTOCOL, WS_BUILD, WS_DATA, WS_FULL };
     static const uint32_t MAGIC = 0x314e5753;      // "SWN1"
 
@@ -50,6 +50,18 @@ namespace Net
     static int port = DEFAULT_PORT; // host's port (joining side: the target)
     static int localPort = -1;      // our UDP port (default: DEFAULT_PORT)
     static bool codeMode = false;
+
+    // saves: the host may start from a save; the joining side gets the
+    // file over the network so both load exactly the same bytes
+    static int loadSlot = -1;
+    static uint8_t *loadData = NULL;
+    static uint32_t loadSize = 0;
+    static char loadPath[300];
+    static bool haveLoad = false;
+    enum { FILECHUNK = 1024 };
+    struct PendingSave { bool set; int seq, slot; char title[32]; };
+    static PendingSave pendingSave;
+    static int lastSaveDoneSeq = -1, lastSaveDoneSlot = -1;
     static bool wantFullscreen = false;
     static int delay = 5;           // input delay in frames (70 Hz: ~71 ms)
 
@@ -84,6 +96,12 @@ namespace Net
     static uint32_t lastHash = 0;
 
     static uint32_t lastRecvMs = 0;
+
+    // diagnostics (net-log.txt every 10 s): waits for the other player's
+    // input and round-trip time
+    static uint32_t sentMs[RING];           // when frame f's input first went out
+    static int statFrames = 0, statStalls = 0, statRttN = 0;
+    static uint32_t statWait = 0, statMaxWait = 0, statRttSum = 0, statRttMax = 0;
     static SDL_atomic_t lastSendMs;
     static SDL_atomic_t threadRun;
     static SDL_Thread *pinger = NULL;
@@ -192,7 +210,7 @@ namespace Net
 
     struct Buf
     {
-        uint8_t d[1024];
+        uint8_t d[1400];
         int n;
         Buf () : n (0) {}
         void u8 (uint8_t v) { d[n++] = v; }
@@ -589,6 +607,16 @@ namespace Net
                 localPort = atoi (argv[i]);
             return true;
         }
+        if (!strcmp (argv[i], "--loadslot"))     // host: start from a save
+        {
+            if (++i >= argc)
+                hasError = true;
+            else
+                loadSlot = atoi (argv[i]);
+            if (loadSlot < 0 || loadSlot > 9)
+                hasError = true;
+            return true;
+        }
         if (!strcmp (argv[i], "--noaspect"))     // netplay: 16:10 pixels
         {
             lwNetAspect = false;
@@ -630,6 +658,7 @@ namespace Net
         uint32_t seed;
         int32_t tedlevel;
         uint8_t difficulty, gamemode, viewsize, delay;
+        uint32_t loadSize, loadHash;        // 0 = new game
     };
 
     static void PutSettings (Buf &b, const Settings &s)
@@ -640,6 +669,8 @@ namespace Net
         b.u8 (s.gamemode);
         b.u8 (s.viewsize);
         b.u8 (s.delay);
+        b.u32 (s.loadSize);
+        b.u32 (s.loadHash);
     }
 
     static Settings GetSettings (Rd &r)
@@ -651,6 +682,8 @@ namespace Net
         s.gamemode = r.u8 ();
         s.viewsize = r.u8 ();
         s.delay = r.u8 ();
+        s.loadSize = r.u32 ();
+        s.loadHash = r.u32 ();
         return s;
     }
 
@@ -706,6 +739,28 @@ namespace Net
         s.gamemode = (uint8_t) param_defaultgamemode;
         s.viewsize = (uint8_t) viewsize;
         s.delay = (uint8_t) delay;
+        s.loadSize = s.loadHash = 0;
+        if (loadSlot >= 0)
+        {
+            snprintf (loadPath, sizeof (loadPath), "%s", NetSavePath (loadSlot));
+            FILE *f = fopen (loadPath, "rb");
+            if (!f)
+                Quit ("Netplay: there is no netplay save in slot %d (%s).",
+                    loadSlot, loadPath);
+            fseek (f, 0, SEEK_END);
+            long n = ftell (f);
+            fseek (f, 0, SEEK_SET);
+            if (n <= 32 || n > 16 * 1024 * 1024)
+                Quit ("Netplay: save file %s is damaged.", loadPath);
+            loadData = (uint8_t *) malloc (n);
+            loadSize = (uint32_t) fread (loadData, 1, n, f);
+            fclose (f);
+            s.loadSize = loadSize;
+            s.loadHash = Fnv (2166136261u, loadData, loadSize);
+            haveLoad = true;
+            Log ("starting from save slot %d (%u bytes)", loadSlot,
+                (unsigned) loadSize);
+        }
 
         const uint32_t build = BuildId (), data = DataHash ();
         Log ("hosting on UDP port %d (build %08x, data %08x)", port,
@@ -773,6 +828,26 @@ namespace Net
                         Log ("refused %s: status %d", AddrStr (from), status);
                 }
                 else if (welcomed && SameAddr (from, peer) &&
+                    type == P_FILEREQ && haveLoad)
+                {
+                    uint32_t off = r.u32 ();
+                    if (r.bad)
+                        continue;
+                    for (int k = 0; k < 8 && off < loadSize; k++)
+                    {
+                        const uint32_t len = loadSize - off < FILECHUNK ?
+                            loadSize - off : FILECHUNK;
+                        Buf d;
+                        Start (d, P_FILEDATA);
+                        d.u32 (off);
+                        d.u16 ((uint16_t) len);
+                        memcpy (d.d + d.n, loadData + off, len);
+                        d.n += len;
+                        SendTo (d, from);
+                        off += len;
+                    }
+                }
+                else if (welcomed && SameAddr (from, peer) &&
                     (type == P_GO || type == P_CMD || type == P_PING))
                 {
                     localIndex = 0;
@@ -783,6 +858,62 @@ namespace Net
             }
             SDL_Delay (5);
         }
+    }
+
+    // joining side: get the host's save file (stop-and-go: ask for the
+    // first missing byte, the host answers with up to 8 KB from there)
+    static void FetchSave (const Settings &s)
+    {
+        loadSize = s.loadSize;
+        loadData = (uint8_t *) malloc (loadSize);
+        uint32_t have = 0, lastAsk = 0, start = SDL_GetTicks ();
+        Log ("receiving the host's save (%u bytes)", (unsigned) loadSize);
+        while (have < loadSize)
+        {
+            Pump ();
+            const uint32_t now = SDL_GetTicks ();
+            if (now - start > 60000)
+                Quit ("Netplay: could not receive the host's save file.");
+            if (now - lastAsk > 40)
+            {
+                Buf q;
+                Start (q, P_FILEREQ);
+                q.u32 (have);
+                Send (q);
+                lastAsk = now;
+                Title ("Receiving the host's save ... %u%%",
+                    (unsigned) ((uint64_t) have * 100 / loadSize));
+            }
+            uint8_t pk[1500];
+            NetAddr from;
+            int n;
+            while ((n = Recv (pk, sizeof (pk), &from)) > 0)
+            {
+                if (!SameAddr (from, peer))
+                    continue;
+                Rd r (pk, n);
+                if (r.u32 () != MAGIC || r.u8 () != P_FILEDATA)
+                    continue;
+                uint32_t off = r.u32 ();
+                uint32_t len = r.u16 ();
+                if (r.bad || r.p + (int) len > n || off != have ||
+                    off + len > loadSize)
+                    continue;
+                memcpy (loadData + have, pk + r.p, len);
+                have += len;
+                lastAsk = 0;                // ask for the next part now
+            }
+            SDL_Delay (2);
+        }
+        if (Fnv (2166136261u, loadData, loadSize) != s.loadHash)
+            Quit ("Netplay: the host's save file arrived damaged. Try again.");
+        snprintf (loadPath, sizeof (loadPath), "net-load.sav");
+        FILE *f = fopen (loadPath, "wb");
+        if (!f || fwrite (loadData, 1, loadSize, f) != loadSize)
+            Quit ("Netplay: cannot write %s.", loadPath);
+        fclose (f);
+        haveLoad = true;
+        Log ("save received");
     }
 
     static void JoinConnect (void)
@@ -839,6 +970,8 @@ namespace Net
                 Settings s = GetSettings (r);
                 if (r.bad || localIndex != 1)
                     continue;
+                if (s.loadSize)
+                    FetchSave (s);
                 for (int k = 0; k < 3; k++)
                 {
                     Buf g;
@@ -862,6 +995,8 @@ namespace Net
         if (!socketOpen)
             OpenSocket (LocalPort ());
         socketOpen = true;
+        NetUseSaveSlots ();             // "netgame?" files, apart from
+                                        // split-screen saves
 #ifdef NET_TEST
         if (getenv ("NETT_LOSS"))
             lossPercent = atoi (getenv ("NETT_LOSS"));
@@ -986,6 +1121,21 @@ namespace Net
             lastRecvMs = SDL_GetTicks ();
             if (type == P_BYE)
                 Fail ("Netplay: the other player left the game.");
+            if (type == P_SAVE)
+            {
+                PendingSave ps;
+                ps.seq = (int) r.u32 ();
+                ps.slot = r.u8 ();
+                for (int j = 0; j < 32; j++)
+                    ps.title[j] = (char) r.u8 ();
+                ps.title[31] = 0;
+                if (!r.bad && ps.slot >= 0 && ps.slot <= 9)
+                {
+                    ps.set = true;
+                    pendingSave = ps;
+                }
+                continue;
+            }
             if (type == P_PAUSE)
             {
                 int seq = (int) r.u32 ();
@@ -1007,7 +1157,17 @@ namespace Net
             if (r.bad)
                 continue;
             if (ack > peerAck)
+            {
+                if (ack <= localTop && ack > localTop - RING + 1 && sentMs[ack % RING])
+                {
+                    const uint32_t rtt = SDL_GetTicks () - sentMs[ack % RING];
+                    statRttSum += rtt;
+                    statRttN++;
+                    if (rtt > statRttMax)
+                        statRttMax = rtt;
+                }
                 peerAck = ack;
+            }
             for (int k = 0; k < count; k++)
             {
                 uint8_t c[NETCMD_BYTES];
@@ -1044,8 +1204,14 @@ namespace Net
         double target = frameBase + paceFrame * (1000.0 * FRAME_TICS / 70.0);
         if (target > now)
             SDL_Delay ((Uint32) (target - now));
-        else if (now - target > 250)        // far behind (waited for the
-            frameBase = now - paceFrame * (1000.0 * FRAME_TICS / 70.0); // peer)
+        else if (now - target > 2 * (1000.0 * FRAME_TICS / 70.0))
+        {
+            // behind by more than two frames (we waited for the other
+            // player, or the PC was busy): carry on from now instead of
+            // running frames back to back to catch up, which looks like a
+            // jump
+            frameBase = now - paceFrame * (1000.0 * FRAME_TICS / 70.0);
+        }
         paceFrame++;
     }
 
@@ -1121,6 +1287,7 @@ namespace Net
         {
             localTop++;
             localCmd[localTop % RING] = mine;
+            sentMs[localTop % RING] = SDL_GetTicks ();
         }
         SendCmds ();
 
@@ -1150,6 +1317,23 @@ namespace Net
         }
         if (titled)
             Title ("SplitWolf netplay - player %d", localIndex + 1);
+
+        const uint32_t waited = SDL_GetTicks () - waitStart;
+        statWait += waited;
+        if (waited > 8)
+            statStalls++;
+        if (waited > statMaxWait)
+            statMaxWait = waited;
+        if (++statFrames >= 700)
+        {
+            Log ("stats: %d frames, %d waits > 8 ms, waited %u ms (max %u), "
+                "rtt avg %u ms max %u, delay %d frames (%d ms)", statFrames,
+                statStalls, (unsigned) statWait, (unsigned) statMaxWait,
+                (unsigned) (statRttN ? statRttSum / statRttN : 0),
+                (unsigned) statRttMax, delay, delay * 1000 / 70);
+            statFrames = statStalls = statRttN = 0;
+            statWait = statMaxWait = statRttSum = statRttMax = 0;
+        }
 
         for (LWMP_REPEAT(c))
         {
@@ -1240,11 +1424,49 @@ namespace Net
             return;
         MainMenu[newgame].active = 0;
         MainMenu[loadgame].active = 0;
-        MainMenu[savegame].active = 0;
         MainMenu[changeview].active = 0;
         MainMenu[viewscores].active = 0;        // "End Game"
         if (!MainMenu[MainItems.curpos].active)
             MainItems.curpos = backtodemo;      // cursor on "Back to Game"
+    }
+
+    const char *LoadPath (void)
+    {
+        return haveLoad ? loadPath : NULL;
+    }
+
+    // Our menu saved a game: the other PC writes the same save (both
+    // games are paused at the same frame, so the state is the same).
+    void SavedGame (int slot, const char *title)
+    {
+        if (!connected)
+            return;
+        Log ("saved slot %d \"%s\" (pause %d)", slot, title, pauseSeq);
+        for (int k = 0; k < 6; k++)
+        {
+            Buf b;
+            Start (b, P_SAVE);
+            b.u32 ((uint32_t) pauseSeq);
+            b.u8 ((uint8_t) slot);
+            for (int j = 0; j < 32; j++)
+                b.u8 ((uint8_t) title[j < 31 ? j : 31]);
+            Send (b);
+        }
+    }
+
+    static void DoPendingSave (void)
+    {
+        if (!pendingSave.set)
+            return;
+        pendingSave.set = false;
+        if (pendingSave.seq != pauseSeq || (lastSaveDoneSeq == pendingSave.seq
+            && lastSaveDoneSlot == pendingSave.slot))
+            return;
+        lastSaveDoneSeq = pendingSave.seq;
+        lastSaveDoneSlot = pendingSave.slot;
+        NetWriteSave (pendingSave.slot, pendingSave.title);
+        Log ("other player saved: wrote slot %d \"%s\" here too",
+            pendingSave.slot, pendingSave.title);
     }
 
     static void SetPauseWire (bool ready)
@@ -1325,6 +1547,7 @@ namespace Net
         for (;;)
         {
             Receive ();
+            DoPendingSave ();
             if (remoteResumedSeq >= pauseSeq ||
                 (remotePauseSeq == pauseSeq && remotePauseReady))
                 break;
