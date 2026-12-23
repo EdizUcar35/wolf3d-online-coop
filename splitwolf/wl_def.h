@@ -1580,6 +1580,7 @@ namespace Net               // lw_net.cpp: two-player netplay (lockstep, UDP)
     bool Active (void);     // connected, in a session
     void ForceLayout (void);
     void RunCodeMode (void);    // --netcode: print this PC's code, exit
+    void Prepare (void);        // before the window: port, code exchange
     void Connect (void);
     void Shutdown (void);
     void FixedTics (void);

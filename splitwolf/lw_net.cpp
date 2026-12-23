@@ -332,50 +332,194 @@ namespace Net
 
     static void OpenSocket (int bindPort);
 
-    // --netcode: print this PC's code (public address of our game port)
-    // and a NAT check, copy the code to the clipboard, write net-code.txt.
-    void RunCodeMode (void)
-    {
-        if (!codeMode)
-            return;
-        const int lp = localPort >= 0 ? localPort : DEFAULT_PORT;
-        SDL_Init (SDL_INIT_VIDEO);
-        OpenSocket (lp);
-        NetAddr a, b;
-        const char *testStun = getenv ("SW_STUN");      // tests only
-        bool okA = StunQuery (testStun ? testStun : "stun.l.google.com:19302", a);
-        bool okB = StunQuery (testStun ? testStun : "stun.cloudflare.com:3478", b);
-        if (!okB && !testStun)
-            okB = StunQuery ("stun1.l.google.com:19302", b);
+    static bool socketOpen = false;
 
-        FILE *f = fopen ("net-code.txt", "w");
-        char code[64] = "";
-        const char *nat;
-        if (!okA && !okB)
-            nat = "NO-INTERNET: no answer from the STUN servers (firewall?)";
-        else
+    static int LocalPort (void)
+    {
+        if (localPort >= 0)
+            return localPort;
+        return role == R_HOST ? port : DEFAULT_PORT;
+    }
+
+    // Asks two STUN servers for our public address. code = "ip:port" or "".
+    static void GetCode (char *code, size_t size, const char **nat,
+        NetAddr *server)
+    {
+        const char *testStun = getenv ("SW_STUN");      // tests only
+        const char *s1 = testStun ? testStun : "stun.l.google.com:19302";
+        const char *s2 = testStun ? testStun : "stun.cloudflare.com:3478";
+        NetAddr a, b;
+        bool okA = StunQuery (s1, a);
+        bool okB = StunQuery (s2, b);
+        if (!okB && !testStun)
         {
-            const NetAddr &m = okA ? a : b;
-            snprintf (code, sizeof (code), "%s", NS_AddrStr (m));
-            if (okA && okB && !NS_Same (a, b))
-                nat = "SYMMETRIC: this network changes the port for every "
-                    "destination - a direct connection will probably fail here";
-            else if (okA && okB)
-                nat = a.port == lp ? "GOOD (port kept)" : "GOOD";
-            else
-                nat = "UNKNOWN (only one STUN server answered)";
+            s2 = "stun1.l.google.com:19302";
+            okB = StunQuery (s2, b);
         }
+        code[0] = 0;
+        if (!okA && !okB)
+        {
+            *nat = "NO-INTERNET: no answer from the STUN servers (firewall?)";
+            return;
+        }
+        const NetAddr &m = okA ? a : b;
+        snprintf (code, size, "%s", NS_AddrStr (m));
+        if (server)
+            Resolve (okA ? s1 : s2, 3478, *server);
+        if (okA && okB && !NS_Same (a, b))
+            *nat = "SYMMETRIC: this network changes the port for every "
+                "destination - a direct connection will probably fail here";
+        else if (okA && okB)
+            *nat = a.port == LocalPort () ? "GOOD (port kept)" : "GOOD";
+        else
+            *nat = "UNKNOWN (only one STUN server answered)";
+    }
+
+    static void WriteCodeFile (const char *code, const char *nat)
+    {
+        FILE *f = fopen ("net-code.txt", "w");
         if (f)
         {
             fprintf (f, "%s\nNAT: %s\n", code[0] ? code : "-", nat);
             fclose (f);
         }
+    }
+
+    // --netcode: print this PC's code and a NAT check, then exit
+    void RunCodeMode (void)
+    {
+        if (!codeMode)
+            return;
+        SDL_Init (SDL_INIT_VIDEO);
+        OpenSocket (LocalPort ());
+        char code[64];
+        const char *nat;
+        GetCode (code, sizeof (code), &nat, NULL);
+        WriteCodeFile (code, nat);
         printf ("CODE: %s\nNAT: %s\n", code[0] ? code : "-", nat);
         if (code[0])
             SDL_SetClipboardText (code);
         NS_Close ();
         SDL_Quit ();
         exit (code[0] ? 0 : 1);
+    }
+
+    // Keeps the NAT mapping of our game port open while the players swap
+    // codes (home routers forget idle UDP mappings after 30 s or so).
+    static SDL_atomic_t keepRun;
+    static NetAddr keepServer;
+    static int KeepAlive (void *)
+    {
+        while (SDL_AtomicGet (&keepRun))
+        {
+            for (int k = 0; k < 100 && SDL_AtomicGet (&keepRun); k++)
+                SDL_Delay (100);
+            if (!SDL_AtomicGet (&keepRun))
+                break;
+            uint8_t req[20];
+            memset (req, 0, sizeof (req));
+            req[1] = 0x01;
+            req[4] = 0x21; req[5] = 0x12; req[6] = 0xA4; req[7] = 0x42;
+            req[8] = (uint8_t) SDL_GetTicks ();
+            NS_Send (req, sizeof (req), keepServer);
+        }
+        return 0;
+    }
+
+    static void ReadLine (char *buf, size_t size)
+    {
+        buf[0] = 0;
+        if (!fgets (buf, (int) size, stdin))
+            buf[0] = 0;
+        char *p = buf;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        memmove (buf, p, strlen (p) + 1);
+        size_t n = strlen (buf);
+        while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r' ||
+            buf[n - 1] == ' ' || buf[n - 1] == '\t'))
+            buf[--n] = 0;
+    }
+
+    // Before the game window opens: open the game's UDP port, and unless
+    // the other side's address was given, get our code from STUN on that
+    // same port, show it and ask for the other player's code. Using the
+    // game's own port matters: many routers give every new socket a new
+    // public port, so a code from another program would be wrong.
+    void Prepare (void)
+    {
+        if (role == R_NONE || codeMode)
+            return;
+        OpenSocket (LocalPort ());
+        socketOpen = true;
+
+        const bool needCode = role == R_HOST ? !peerAddr[0] : !joinAddr[0];
+        if (!needCode)
+            return;
+
+        SDL_Init (SDL_INIT_VIDEO);
+        char code[64];
+        const char *nat;
+        printf ("\nGetting this PC's code...\n");
+        fflush (stdout);
+        bool haveServer = true;
+        GetCode (code, sizeof (code), &nat, &keepServer);
+        WriteCodeFile (code, nat);
+        if (!code[0])
+        {
+            haveServer = false;
+            printf ("CODE: -\nNAT: %s\n", nat);
+            Quit ("Netplay: could not get this PC's code (no answer from the "
+                "STUN servers). Check the internet connection and the firewall.");
+        }
+        SDL_SetClipboardText (code);
+        printf ("\n  CODE: %s      (copied to the clipboard)\n  NAT:  %s\n\n",
+            code, nat);
+        printf ("Send your CODE to the other player and wait for theirs.\n"
+            "Keep this window open (the code works only while it is open).\n\n");
+        printf (role == R_HOST ? "Paste player 2's code and press Enter: "
+                               : "Paste the host's (player 1) code and press Enter: ");
+        fflush (stdout);
+
+        SDL_Thread *keeper = NULL;
+        if (haveServer)
+        {
+            SDL_AtomicSet (&keepRun, 1);
+            keeper = SDL_CreateThread (KeepAlive, "netkeep", NULL);
+        }
+        char line[256];
+        for (;;)
+        {
+            ReadLine (line, sizeof (line));
+            NetAddr test;
+            if (line[0] && Resolve (line, DEFAULT_PORT, test))
+                break;
+            if (feof (stdin))
+                Quit ("Netplay: no code was entered.");
+            printf ("That does not look like a code (example: 85.107.92.172:23132)."
+                " Try again: ");
+            fflush (stdout);
+        }
+        if (keeper)
+        {
+            SDL_AtomicSet (&keepRun, 0);
+            SDL_WaitThread (keeper, NULL);
+        }
+        Log ("my code %s (NAT %s), other player's code %s", code, nat, line);
+        if (role == R_HOST)
+            snprintf (peerAddr, sizeof (peerAddr), "%s", line);
+        else
+        {
+            snprintf (joinAddr, sizeof (joinAddr), "%s", line);
+            char *c = strrchr (joinAddr, ':');
+            if (c)
+            {
+                *c = 0;
+                port = atoi (c + 1);
+            }
+        }
+        printf ("\nStarting the game window...\n");
+        fflush (stdout);
     }
 
     //----------------------------------------------------------------------
@@ -393,13 +537,9 @@ namespace Net
         if (!strcmp (argv[i], "--join"))
         {
             role = R_JOIN;
-            if (++i >= argc)
-            {
-                printf ("The join option needs an address (ip or ip:port)!\n");
-                hasError = true;
-                return true;
-            }
-            snprintf (joinAddr, sizeof (joinAddr), "%s", argv[i]);
+            if (i + 1 >= argc || argv[i + 1][0] == '-')
+                return true;            // no address: asked for at start
+            snprintf (joinAddr, sizeof (joinAddr), "%s", argv[++i]);
             char *c = strrchr (joinAddr, ':');
             if (c)
             {
@@ -676,8 +816,9 @@ namespace Net
     {
         if (role == R_NONE)
             return;
-        OpenSocket (localPort >= 0 ? localPort :
-            role == R_HOST ? port : DEFAULT_PORT);
+        if (!socketOpen)
+            OpenSocket (LocalPort ());
+        socketOpen = true;
 #ifdef NET_TEST
         if (getenv ("NETT_LOSS"))
             lossPercent = atoi (getenv ("NETT_LOSS"));

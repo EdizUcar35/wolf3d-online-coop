@@ -100,10 +100,18 @@ up to 8000 frames, deaths and respawns included).
 Both PCs need the same exe and the same game data.
 
 ```
-splitwolf-wolf3d.exe --netcode            # prints this PC's code (public ip:port) and a NAT check
-splitwolf-wolf3d.exe --host --peer <their code> --tedlevel 0 --normal --windowed
-splitwolf-wolf3d.exe --join <host's code> --windowed
+splitwolf-wolf3d.exe --host --tedlevel 0 --normal --windowed
+splitwolf-wolf3d.exe --join --windowed
 ```
+
+Both print this PC's code (public ip:port from STUN, asked on the game's own
+UDP port) and wait in the console for the other player's code. The code must
+come from the running game: many routers give every new socket a new public
+port, so a code taken by another program goes stale (first internet test:
+the joiner's router mapped port 41500 to 23132, then to another port for
+the game). On a LAN, give addresses directly:
+`--host --peer 192.168.1.20` / `--join 192.168.1.7`. `--netcode` only
+prints a code and a NAT check.
 
 `play/5-Online-Host.bat` and `play/6-Online-Join.bat` do these steps with
 prompts. Netplay always runs two players with the 2x1 layout at 1280x400

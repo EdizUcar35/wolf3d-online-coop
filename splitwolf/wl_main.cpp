@@ -2311,6 +2311,7 @@ int main (int argc, char *argv[])
 #else
     CheckParameters(argc, argv);
     Net::RunCodeMode ();        // only with --netcode (exits)
+    Net::Prepare ();            // netplay: UDP port and code exchange
 #endif
 
     CheckForEpisodes();
