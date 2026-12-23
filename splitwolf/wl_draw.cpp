@@ -1483,6 +1483,12 @@ void DrawDamageFlash (void)
 
 void CalcTics (void)
 {
+    // netplay: fixed steps paced to 35 Hz, also in Died() and other loops
+    if (Net::Active ())
+    {
+        Net::FixedTics ();
+        return;
+    }
 #ifdef NET_TEST
     // lockstep/test: every loop step is exactly the same length, also in
     // Died(), the victory spin and other loops that time themselves

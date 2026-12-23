@@ -755,6 +755,11 @@ void PollControls (void)
         }
 
     }
+
+    // netplay: send this machine's input, wait for the other player's and
+    // give every player the commands for this frame
+    if (Net::Active ())
+        Net::Exchange ();
 }
 
 
@@ -799,6 +804,8 @@ void CheckKeys (void)
 
     if (screenfaded || demoplayback)    // don't do anything with a faded screen
         return;
+    if (Net::Active ())                 // netplay: no menu, pause or cheats
+        return;                         // (F10 leaves the session)
 
     scan = LastScan;
 
@@ -1790,6 +1797,8 @@ void PlayLoop (void)
             VW_FadeIn ();
 
         CheckKeys ();
+        if (Net::Active ())
+            Net::EndFrame ();
 
 #ifdef NET_TEST
         if (NetTest::Active ())

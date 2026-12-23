@@ -1573,6 +1573,20 @@ namespace NetTest          // lw_nettest.cpp: determinism test harness
 }
 #endif
 
+namespace Net               // lw_net.cpp: two-player netplay (lockstep, UDP)
+{
+    bool ParseArg (int argc, char **argv, int &i, bool &hasError);
+    bool Enabled (void);    // --host / --join given
+    bool Active (void);     // connected, in a session
+    void ForceLayout (void);
+    void RunCodeMode (void);    // --netcode: print this PC's code, exit
+    void Connect (void);
+    void Shutdown (void);
+    void FixedTics (void);
+    void Exchange (void);
+    void EndFrame (void);
+}
+
 
 int CalcPlayerWeaponShapeNum(void);
 

@@ -25,9 +25,9 @@ per-player input and state (`_mp` variables).
 | 2 | Fix what the harness finds | **done** for normal play (see below) |
 | 3 | Network input format `NetCmd` (`lw_netcmd.h`, 8 bytes per player per frame); Weltuntergang keys 5/6 travel inside it | **done** |
 | 4 | Same internal render size on every machine, window shows only the local view (`lwNetView`, test option `--netview N`) | **done** |
-| 5 | UDP transport (ENet, MIT licence, vendored), host/join by address, 2–3 frame input delay, per-second hash check, desync message | todo |
+| 5 | UDP transport (`lw_net.cpp`, own small protocol over `lw_netsock.cpp`), host/join, 3-frame input delay, every packet repeats unconfirmed inputs, hash check every 35 frames, desync message, `net-log.txt` | **test version** (local tests: in sync with 15 % packet loss) |
 | 6 | Session control: same exe + data hash + options, host starts the level, shared spawn seed, game over returns to the lobby | todo |
-| 7 | Internet without a VPN: STUN + UDP hole punching with a copy-paste join code; UPnP port mapping; optional relay server for CGNAT | todo |
+| 7 | Internet without a VPN: STUN + UDP hole punching with a copy-paste join code (`--netcode`, `--peer`); UPnP port mapping; optional relay server for CGNAT | **code + hole punching: test version**; UPnP / relay todo |
 | 8 | In-game menu (Host / Join / code), pacing at 35 Hz, release | todo |
 
 ## Connecting across networks without Hamachi
@@ -94,3 +94,19 @@ up to 8000 frames, deaths and respawns included).
   with "desync at frame N".
 - Session start: host sends level, difficulty, options, `lwSpawnSeed`, exe
   and data checksums; both start from frame 0 together.
+
+## Test version (how to run)
+
+Both PCs need the same exe and the same game data.
+
+```
+splitwolf-wolf3d.exe --netcode            # prints this PC's code (public ip:port) and a NAT check
+splitwolf-wolf3d.exe --host --peer <their code> --tedlevel 0 --normal --windowed
+splitwolf-wolf3d.exe --join <host's code> --windowed
+```
+
+`play/5-Online-Host.bat` and `play/6-Online-Join.bat` do these steps with
+prompts. Netplay always runs two players with the 2x1 layout at 1280x400
+internally; each window shows its own player. No menu, pause or saving in a
+session; F10 leaves. Options: `--netport N` (own UDP port, default 41500),
+`--netdelay N` (input delay in frames).

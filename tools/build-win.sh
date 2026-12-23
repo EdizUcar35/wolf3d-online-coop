@@ -25,7 +25,7 @@ LM=$SDK/SDL2_mixer-$MIX_V/$T/lib
 SRCS="fmopl id_ca id_in id_pm id_sd id_us_1 id_vh id_vl id_lwmp id_lwex signon
 wl_act1 wl_act2 wl_agent wl_atmos wl_cloudsky wl_debug wl_draw wl_floorceiling
 wl_game wl_inter wl_main wl_menu wl_parallax wl_play wl_state wl_text wl_shade
-wl_dir3dspr wl_autoplay wl_mutantremap wl_zombieremap lw_vec lw_misc lw_stream lw_nettest"
+wl_dir3dspr wl_autoplay wl_mutantremap wl_zombieremap lw_vec lw_misc lw_stream lw_nettest lw_net lw_netsock"
 
 OBJ=$ROOT/build/obj-$OUT
 mkdir -p "$OBJ" "$ROOT/build"
@@ -40,7 +40,7 @@ done
 for p in "${pids[@]}"; do wait "$p"; done
 
 python3 -m ziglang c++ -target x86-windows-gnu -fuse-ld=lld "$OBJ"/*.o \
-  "$L/libSDL2main.a" "$L/libSDL2.dll.a" "$LM/libSDL2_mixer.dll.a" -lshell32 \
+  "$L/libSDL2main.a" "$L/libSDL2.dll.a" "$LM/libSDL2_mixer.dll.a" -lshell32 -lws2_32 \
   -o "$ROOT/build/$OUT.exe"
 cp "$SDK/SDL2-$SDL_V/$T/bin/SDL2.dll" "$SDK/SDL2_mixer-$MIX_V/$T/bin/SDL2_mixer.dll" "$ROOT/build/"
 echo "built $ROOT/build/$OUT.exe"

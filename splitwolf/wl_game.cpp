@@ -760,9 +760,9 @@ void SetupGameLevel (void)
     }
 
 #ifdef NET_TEST
-    if (demoplayback || demorecord || NetTest::Active ())
+    if (demoplayback || demorecord || NetTest::Active () || Net::Enabled ())
 #else
-    if (demoplayback || demorecord)
+    if (demoplayback || demorecord || Net::Enabled ())
 #endif
         US_InitRndT (false);
     else
