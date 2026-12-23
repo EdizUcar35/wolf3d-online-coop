@@ -207,5 +207,7 @@ boolean IN_CheckAck (void);
 bool    IN_IsInputGrabbed();
 bool    IN_IsWindowFocused();
 void    IN_CenterMouse();
+void    IN_CaptureMouse(bool capture);
+void    IN_GetMouseDelta(int *dx, int *dy);
 
 #endif

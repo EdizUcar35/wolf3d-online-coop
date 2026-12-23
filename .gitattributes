@@ -1,4 +1,0 @@
-# Auto detect text files and perform LF normalization
-* text=auto
-# Windows start scripts keep CRLF
-*.bat text eol=crlf

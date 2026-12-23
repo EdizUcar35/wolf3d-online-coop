@@ -4867,7 +4867,20 @@ ReadAnyControl (ControlInfo * ci)
     if (mouseenabled && IN_IsInputGrabbed())
     {
         int mousex, mousey, buttons;
-        buttons = SDL_GetMouseState(&mousex, &mousey);
+        buttons = SDL_GetMouseState(NULL, NULL);
+        {
+            // movement since the last call, collected until it is enough
+            static int accx = 0, accy = 0;
+            int dx, dy;
+            IN_GetMouseDelta(&dx, &dy);
+            accx += dx;
+            accy += dy;
+            mousex = CENTERX + accx;
+            mousey = CENTERY + accy;
+            if (accx < -SENSITIVE || accx > SENSITIVE ||
+                accy < -SENSITIVE || accy > SENSITIVE)
+                accx = accy = 0;
+        }
         int middlePressed = buttons & SDL_BUTTON(SDL_BUTTON_MIDDLE);
         int rightPressed = buttons & SDL_BUTTON(SDL_BUTTON_RIGHT);
         buttons &= ~(SDL_BUTTON(SDL_BUTTON_MIDDLE) | SDL_BUTTON(SDL_BUTTON_RIGHT));

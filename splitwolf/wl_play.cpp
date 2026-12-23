@@ -471,17 +471,20 @@ void PollMouseMove (void)
     if (!IN_IsWindowFocused())
         return;                     // alt-tabbed out: ignore the mouse
 
-    SDL_GetMouseState(&mousexmove, &mouseymove);
-    if(IN_IsInputGrabbed())
-        IN_CenterMouse();
+    IN_GetMouseDelta(&mousexmove, &mouseymove);
 
-    mousexmove -= CENTERX;
-    mouseymove -= CENTERY;
-
-    controlx_mp += mousexmove * 10 / (13 - mouseadjustment);
+    // keep the remainder of the division, so slow mouse movement is not
+    // lost frame by frame (at 70 frames a second it mostly was)
+    static int restx = 0, resty = 0;
+    const int div = 13 - mouseadjustment;
+    int tx = mousexmove * 10 + restx;
+    controlx_mp += tx / div;
+    restx = tx % div;
 
     if (movewithmouse) {
-        controly_mp += mouseymove * 20 / (13 - mouseadjustment);
+        int ty = mouseymove * 20 + resty;
+        controly_mp += ty / div;
+        resty = ty % div;
     }
 }
 

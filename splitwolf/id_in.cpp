@@ -313,14 +313,14 @@ static void processEvent(SDL_Event *event)
             if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST)
             {
                 WindowFocused = false;
-                SDL_SetWindowGrab(window, SDL_FALSE);
+                IN_CaptureMouse(false);
                 SDL_ShowCursor(SDL_ENABLE);
             }
             else if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
             {
                 WindowFocused = true;
                 if (GrabInput)
-                    SDL_SetWindowGrab(window, SDL_TRUE);
+                    IN_CaptureMouse(true);
                 SDL_ShowCursor(SDL_DISABLE);
                 IN_CenterMouse();
             }
@@ -332,7 +332,7 @@ static void processEvent(SDL_Event *event)
             if(event->key.keysym.sym==SDLK_SCROLLLOCK || event->key.keysym.sym==SDLK_F12)
             {
                 GrabInput = !GrabInput;
-                SDL_SetWindowGrab(window, GrabInput ? SDL_TRUE : SDL_FALSE);
+                IN_CaptureMouse(GrabInput);
                 return;
             }
 
@@ -543,7 +543,7 @@ IN_Startup(void)
     if(fullscreen || forcegrabmouse)
     {
         GrabInput = true;
-        SDL_SetWindowGrab(window, SDL_TRUE);
+        IN_CaptureMouse(true);
     }
 
     // I didn't find a way to ask libSDL whether a mouse is present, yet...
@@ -830,9 +830,47 @@ bool IN_IsWindowFocused()
     return WindowFocused;
 }
 
+// Mouse look uses SDL's relative mouse mode: the movement comes straight
+// from the mouse (raw input on Windows) instead of reading the pointer and
+// putting it back in the middle of the window every frame. That was jerky,
+// and wrong whenever the window is not the size of the game screen
+// (netplay, full screen on a bigger desktop): the "middle" lay off-centre.
+static bool RelativeMouse = false;
+
+void IN_CaptureMouse(bool capture)
+{
+    if (!window)
+        return;
+    SDL_SetWindowGrab(window, capture ? SDL_TRUE : SDL_FALSE);
+    RelativeMouse = capture &&
+        SDL_SetRelativeMouseMode(capture ? SDL_TRUE : SDL_FALSE) == 0;
+    if (!capture)
+        SDL_SetRelativeMouseMode(SDL_FALSE);
+    SDL_GetRelativeMouseState(NULL, NULL);      // forget old movement
+}
+
+void IN_GetMouseDelta(int *dx, int *dy)
+{
+    if (RelativeMouse)
+    {
+        SDL_GetRelativeMouseState(dx, dy);
+        return;
+    }
+    int x, y;
+    SDL_GetMouseState(&x, &y);
+    *dx = x - LWMP_GetPhysicalScreenWidth() / 2;
+    *dy = y - LWMP_GetPhysicalScreenHeight() / 2;
+    IN_CenterMouse();
+}
+
 void IN_CenterMouse()
 {
     if (!WindowFocused)
         return;
+    if (RelativeMouse)
+    {
+        SDL_GetRelativeMouseState(NULL, NULL);
+        return;
+    }
     SDL_WarpMouseInWindow(window, LWMP_GetPhysicalScreenWidth() / 2, LWMP_GetPhysicalScreenHeight() / 2);
 }

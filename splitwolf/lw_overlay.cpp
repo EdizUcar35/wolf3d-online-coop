@@ -6,25 +6,28 @@
 // under it every other player's health and ammo. Display only: it draws
 // into the finished picture and does not touch the game.
 //
-// Tab switches it on and off (local, not sent over the network).
+// Tab switches it on and off, H shows the secret push walls in explored
+// rooms (accessibility; local, not sent over the network).
 
 #include "wl_def.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <algorithm>
 
 bool lwOverlayMap = true;
+bool lwOverlaySecrets = false;
 
 namespace
 {
     // palette indices nearest to the colours we want (found once)
     struct Pal
     {
-        byte bg, frame, floorDim, floorSeen, wall, wallDim, door, doorLock1,
-             doorLock2, elevator, pushwall, me, mate, mateDead, key1, key2,
-             key3, white, red, yellow, grey;
+        byte bg, frame, floorDim, floorSeen, wall, wallDim, door, doorEdge,
+             doorLock1, doorLock2, doorLock3, elevator, pushwall, secret, me,
+             mate, mateDead, key1, key2, key3, white, red, yellow, grey;
     };
     Pal pal;
     bool palReady = false;
@@ -54,16 +57,38 @@ namespace
         pal.floorSeen = Nearest (64, 64, 76);
         pal.wall = Nearest (150, 150, 160);
         pal.wallDim = Nearest (90, 90, 100);
-        pal.door = Nearest (150, 100, 40);
-        pal.doorLock1 = Nearest (230, 190, 20);
-        pal.doorLock2 = Nearest (80, 200, 230);
-        pal.elevator = Nearest (40, 200, 60);
+        // normal doors: the colour of the game's own door texture, made
+        // brighter so they stand out from the grey walls
+        {
+            const byte *tex = PM_GetTexture (PMSpriteStart - 8);    // DOORWALL
+            long r = 0, g = 0, b = 0;
+            for (int i = 0; i < 64 * 64; i++)
+            {
+                r += gamepal[tex[i]].r;
+                g += gamepal[tex[i]].g;
+                b += gamepal[tex[i]].b;
+            }
+            r /= 4096; g /= 4096; b /= 4096;
+            long m = std::max (r, std::max (g, b));
+            if (m < 1) m = 1;
+            const long target = 235;            // brighten, keep the hue
+            pal.door = Nearest ((int) (r * target / m), (int) (g * target / m),
+                (int) (b * target / m));
+            pal.doorEdge = Nearest ((int) (r * 120 / m), (int) (g * 120 / m),
+                (int) (b * 120 / m));
+        }
+        // locked doors in the colour of their key
+        pal.doorLock1 = Nearest (255, 215, 0);      // gold key: yellow
+        pal.doorLock2 = Nearest (215, 230, 255);    // silver key: silver
+        pal.doorLock3 = Nearest (255, 70, 70);
+        pal.elevator = Nearest (30, 230, 40);       // level exit: green
         pal.pushwall = Nearest (120, 60, 140);
+        pal.secret = Nearest (255, 40, 255);
         pal.me = Nearest (60, 255, 60);
         pal.mate = Nearest (255, 220, 40);
         pal.mateDead = Nearest (150, 30, 30);
         pal.key1 = Nearest (255, 210, 0);
-        pal.key2 = Nearest (120, 220, 255);
+        pal.key2 = Nearest (215, 230, 255);
         pal.key3 = Nearest (255, 80, 80);
         pal.white = Nearest (240, 240, 240);
         pal.red = Nearest (230, 40, 40);
@@ -142,7 +167,7 @@ namespace
         // a filled dot with a line pointing where the player looks
         OvRect (cx - size / 2, cy - size / 2, size, size, c);
         const double a = angle * 3.14159265358979 / 180.0;
-        const int len = size * 2;
+        const int len = size;               // short pointer
         for (int k = 0; k <= len; k++)
         {
             const int px = cx + (int) (cos (a) * k + (cos (a) >= 0 ? 0.5 : -0.5));
@@ -158,21 +183,33 @@ namespace
             case dr_lock1: return pal.doorLock1;
             case dr_lock2: return pal.doorLock2;
             case dr_lock3:
-            case dr_lock4: return pal.key3;
+            case dr_lock4: return pal.doorLock3;
             case dr_elevator: return pal.elevator;
             default: return pal.door;
         }
+    }
+
+    // a push wall nobody has pushed yet
+    bool IsSecret (int x, int y)
+    {
+        const int t = tilemap[x][y];
+        return t != 0 && t != 64 && !(t & 0x80) &&
+            *(mapsegs[1] + (y << mapshift) + x) == PUSHABLETILE;
     }
 }
 
 // Tab: overlay map on/off (once per frame, before the views are drawn)
 void LW_OverlayKeys (void)
 {
-    static bool held = false;
+    static bool held = false, heldH = false;
     const bool down = Keyboard[sc_Tab] != 0;
     if (down && !held)
         lwOverlayMap = !lwOverlayMap;
     held = down;
+    const bool downH = Keyboard[sc_H] != 0;
+    if (downH && !heldH)
+        lwOverlaySecrets = !lwOverlaySecrets;
+    heldH = downH;
 }
 
 // Called once per player view after the 3D view and status bar are drawn.
@@ -189,11 +226,16 @@ void LW_DrawOverlayMap (void)
     if (vwid < 100 || vhei < 80)
         return;
 
+#ifdef SW_TEST
+    static const bool showAll = getenv ("WELT_MAPALL") != NULL;  // tests
+#else
+    static const bool showAll = false;
+#endif
     // explored area of the level
     int minX = 64, minY = 64, maxX = -1, maxY = -1;
     for (int y = 0; y < MAPSIZE; y++)
         for (int x = 0; x < MAPSIZE; x++)
-            if (LWEX_GetMinimapRevealTile (vec2i (x, 63 - y)) & minimap_rflg_area)
+            if (showAll || (LWEX_GetMinimapRevealTile (vec2i (x, 63 - y)) & minimap_rflg_area))
             {
                 if (x < minX) minX = x;
                 if (x > maxX) maxX = x;
@@ -239,21 +281,49 @@ void LW_DrawOverlayMap (void)
     {
         for (int x = minX; x <= maxX; x++)
         {
-            const byte reveal = LWEX_GetMinimapRevealTile (vec2i (x, 63 - y));
+            const byte reveal = showAll ? (minimap_rflg_area | minimap_rflg_vis) :
+                LWEX_GetMinimapRevealTile (vec2i (x, 63 - y));
             if (!(reveal & minimap_rflg_area))
                 continue;
             const bool seen = (reveal & minimap_rflg_vis) != 0;
             const int tile = tilemap[x][y];
+            const int cx = x0 + (x - minX) * cell, cy = y0 + (y - minY) * cell;
             byte col;
             if (tile & 0x80)
-                col = DoorColour (tile & 0x7f);
+            {
+                // doors are drawn after the walls (below), a bit larger
+                continue;
+            }
             else if (tile == 64)
                 col = pal.pushwall;
+            else if (lwOverlaySecrets && IsSecret (x, y))
+                col = pal.secret;
+            else if (tile == ELEVATORTILE)
+                col = pal.elevator;             // the exit switch
             else if (tile != 0 && tile < AREATILE)
                 col = seen ? pal.wall : pal.wallDim;
             else
                 col = seen ? pal.floorSeen : pal.floorDim;
-            OvRect (x0 + (x - minX) * cell, y0 + (y - minY) * cell, cell, cell, col);
+            OvRect (cx, cy, cell, cell, col);
+        }
+    }
+
+    // doors on top: bright, in the game's door colour (key colour for
+    // locked doors, green for the exit), with a dark rim one pixel larger
+    // than the tile so they stand out against the walls
+    for (int y = minY; y <= maxY; y++)
+    {
+        for (int x = minX; x <= maxX; x++)
+        {
+            const int tile = tilemap[x][y];
+            if (!(tile & 0x80))
+                continue;
+            if (!showAll && !(LWEX_GetMinimapRevealTile (vec2i (x, 63 - y)) &
+                minimap_rflg_area))
+                continue;
+            const int cx = x0 + (x - minX) * cell, cy = y0 + (y - minY) * cell;
+            OvRect (cx - 1, cy - 1, cell + 2, cell + 2, pal.doorEdge);
+            OvRect (cx, cy, cell, cell, DoorColour (tile & 0x7f));
         }
     }
 
@@ -263,7 +333,7 @@ void LW_DrawOverlayMap (void)
         if (st->shapenum == -1 || st->tilex < minX || st->tilex > maxX ||
             st->tiley < minY || st->tiley > maxY)
             continue;
-        if (!(LWEX_GetMinimapRevealTile (vec2i (st->tilex, 63 - st->tiley)) &
+        if (!showAll && !(LWEX_GetMinimapRevealTile (vec2i (st->tilex, 63 - st->tiley)) &
             minimap_rflg_vis))
             continue;
         byte col;

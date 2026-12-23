@@ -39,7 +39,8 @@ namespace Net
     enum { PROTOCOL = 3, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
            HASH_EVERY = 35, HASHRING = 64, FRAME_TICS = 1 };
     enum PacketType { P_HELLO = 1, P_WELCOME, P_GO, P_CMD, P_PING, P_BYE,
-                      P_PAUSE, P_SAVE, P_FILEREQ, P_FILEDATA };
+                      P_PAUSE, P_SAVE, P_FILEREQ, P_FILEDATA,
+                      P_SYNC, P_SYNCACK, P_START };
     enum Welcome { WS_OK = 0, WS_PROTOCOL, WS_BUILD, WS_DATA, WS_FULL };
     static const uint32_t MAGIC = 0x314e5753;      // "SWN1"
 
@@ -64,6 +65,7 @@ namespace Net
     static int lastSaveDoneSeq = -1, lastSaveDoneSlot = -1;
     static bool wantFullscreen = false;
     static int delay = 5;           // input delay in frames (70 Hz: ~71 ms)
+    static bool delayGiven = false; // --netdelay: no automatic choice
 
     static NetAddr peer;
     static bool connected = false;
@@ -632,7 +634,10 @@ namespace Net
             if (++i >= argc)
                 hasError = true;
             else
+            {
                 delay = atoi (argv[i]);
+                delayGiven = true;
+            }
             if (delay < 1) delay = 1;
             if (delay > 20) delay = 20;
             return true;
@@ -987,6 +992,124 @@ namespace Net
         }
     }
 
+    // Input delay from the measured round trip: just enough frames for the
+    // other player's input to arrive in time. Less delay = the controls
+    // (mouse look above all) answer sooner. The host measures and decides.
+    static void PickDelay (void)
+    {
+        const uint32_t start = SDL_GetTicks ();
+        if (role == R_HOST)
+        {
+            uint32_t rtts[16];
+            int got = 0, sent = 0;
+            uint32_t lastSend = 0;
+            while (got < 10 && SDL_GetTicks () - start < 3000)
+            {
+                Pump ();
+                const uint32_t now = SDL_GetTicks ();
+                if (sent < 16 && now - lastSend >= 25)
+                {
+                    Buf b;
+                    Start (b, P_SYNC);
+                    b.u32 (now);
+                    Send (b);
+                    sent++;
+                    lastSend = now;
+                }
+                uint8_t pk[1500];
+                NetAddr from;
+                int n;
+                while ((n = Recv (pk, sizeof (pk), &from)) > 0)
+                {
+                    if (!SameAddr (from, peer))
+                        continue;
+                    Rd r (pk, n);
+                    if (r.u32 () != MAGIC || r.u8 () != P_SYNCACK)
+                        continue;
+                    const uint32_t t = r.u32 ();
+                    if (!r.bad && got < 16)
+                        rtts[got++] = SDL_GetTicks () - t;
+                }
+                SDL_Delay (1);
+            }
+            int rtt = 150;                          // nothing measured
+            if (got)
+            {
+                for (int i = 0; i < got; i++)       // median
+                    for (int j = i + 1; j < got; j++)
+                        if (rtts[j] < rtts[i])
+                        {
+                            uint32_t t = rtts[i]; rtts[i] = rtts[j]; rtts[j] = t;
+                        }
+                rtt = (int) rtts[got / 2];
+            }
+            if (!delayGiven)
+            {
+                const double frameMs = 1000.0 * FRAME_TICS / 70.0;
+                delay = (int) ((rtt / 2.0 + 12.0) / frameMs + 0.999) + 1;
+                if (delay < 2) delay = 2;
+                if (delay > 12) delay = 12;
+            }
+            Log ("round trip %d ms (%d samples): input delay %d frames (%d ms)",
+                rtt, got, delay, (int) (delay * 1000.0 * FRAME_TICS / 70.0));
+            // tell the other side; it answers with its first commands
+            for (int k = 0; k < 10; k++)
+            {
+                Buf b;
+                Start (b, P_START);
+                b.u8 ((uint8_t) delay);
+                Send (b);
+                SDL_Delay (2);
+            }
+        }
+        else
+        {
+            for (;;)
+            {
+                Pump ();
+                if (SDL_GetTicks () - start > 10000)
+                    Quit ("Netplay: the host did not start the game.");
+                uint8_t pk[1500];
+                NetAddr from;
+                int n;
+                bool started = false;
+                while ((n = Recv (pk, sizeof (pk), &from)) > 0)
+                {
+                    if (!SameAddr (from, peer))
+                        continue;
+                    Rd r (pk, n);
+                    if (r.u32 () != MAGIC)
+                        continue;
+                    const int type = r.u8 ();
+                    if (type == P_SYNC)
+                    {
+                        const uint32_t t = r.u32 ();
+                        if (r.bad)
+                            continue;
+                        Buf b;
+                        Start (b, P_SYNCACK);
+                        b.u32 (t);
+                        Send (b);
+                    }
+                    else if (type == P_START)
+                    {
+                        const int d = r.u8 ();
+                        if (!r.bad && d >= 1 && d <= 20)
+                        {
+                            delay = d;
+                            started = true;
+                        }
+                    }
+                }
+                if (started)
+                    break;
+                SDL_Delay (1);
+            }
+            Log ("input delay %d frames (%d ms), chosen by the host", delay,
+                (int) (delay * 1000.0 * FRAME_TICS / 70.0));
+        }
+    }
+
     // Called once the window exists, before the game starts.
     void Connect (void)
     {
@@ -1009,6 +1132,7 @@ namespace Net
             HostWait ();
         else
             JoinConnect ();
+        PickDelay ();
 
         memset (localCmd, 0, sizeof (localCmd));
         memset (remoteCmd, 0, sizeof (remoteCmd));
