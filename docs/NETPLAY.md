@@ -183,8 +183,10 @@ also with 10 % packet loss).
   rooms (SplitWolf's minimap reveal data), players as arrows, keys on the
   floor, and the other players' health and ammo. Doors are drawn in the
   colour of the game's door texture, locked doors in their key's colour,
-  the exit (elevator door and switch) green. Tab toggles the map, H shows
-  unpushed secret walls in explored rooms (accessibility). Both local.
+  the exit (elevator door and switch) green. Tab (gamepad Back) cycles
+  each player's map small -> large -> off; with 3 players in split screen
+  the free quarter shows a team map. H shows unpushed secret walls in
+  explored rooms (accessibility). Both local.
 - Damage and pickup flashes only show for your own player in netplay.
 - No vsync in netplay (70 Hz on a 60 Hz screen made both games stutter);
   after a wait for the other player the game carries on instead of running
