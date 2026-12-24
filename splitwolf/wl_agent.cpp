@@ -1784,6 +1784,36 @@ static bool NextPlayerSpawnTile(int tilenum, int *tilex, int *tiley)
 ===============
 */
 
+// Squares near the start that people can walk to from it (open floor and
+// doors, within 4 squares): the other players should start in the same
+// room, not behind a wall (Spear of Destiny's Tunnels 2 and 3 did that).
+static void SpawnReach (int sx, int sy, bool reach[9][9])
+{
+    int qx[81], qy[81], head = 0, tail = 0;
+    memset (reach, 0, sizeof (bool) * 81);
+    reach[4][4] = true;
+    qx[tail] = sx;
+    qy[tail++] = sy;
+    while (head < tail)
+    {
+        const int x = qx[head], y = qy[head++];
+        static const int d[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        for (int k = 0; k < 4; k++)
+        {
+            const int nx = x + d[k][0], ny = y + d[k][1];
+            if (nx - sx < -4 || nx - sx > 4 || ny - sy < -4 || ny - sy > 4 ||
+                !TILE_IN_MAP(nx, ny) || reach[ny - sy + 4][nx - sx + 4])
+                continue;
+            const int t = tilemap[nx][ny];
+            if (t && !(t & 0x80))           // walls and push walls; doors open
+                continue;
+            reach[ny - sy + 4][nx - sx + 4] = true;
+            qx[tail] = nx;
+            qy[tail++] = ny;
+        }
+    }
+}
+
 void SpawnPlayer (int tilex, int tiley, int dir, 
     int used_pspawn[LWMP_MAX_PLAYERS])
 {
@@ -1792,13 +1822,21 @@ void SpawnPlayer (int tilex, int tiley, int dir,
     int player_tilex, player_tiley;
     int tile, actorcode;
     bool found_pspawn;
+    bool reach[9][9];
+    const int startx = tilex, starty = tiley;
 
-    // attempt to find spawn tile for player
+    SpawnReach (tilex, tiley, reach);
+
+    // attempt to find spawn tile for player: first a square in the start's
+    // room, then (old rule) any free square of the pattern
     found_pspawn = false;
+    for (int pass = 0; pass < 2 && !found_pspawn; pass++)
     for (i = 0; NextPlayerSpawnTile(i, &player_tilex, &player_tiley); i++)
     {
-        player_tilex += tilex;
-        player_tiley += tiley;
+        if (pass == 0 && !reach[player_tiley + 4][player_tilex + 4])
+            continue;
+        player_tilex += startx;
+        player_tiley += starty;
         if (!TILE_IN_MAP(player_tilex, player_tiley))
         {
             continue;

@@ -63,6 +63,8 @@ MODLAR VE HARİTALAR
   çalışıp ne çalışmayacağını söyler.
   "Harita ekle…": tek bir haritanın GAMEMAPS dosyasını ya da zip'ini seç.
   Harita "Modlar > Haritalarım" altına girer.
+  "Harita editörü": oyunun görünümünde harita yap ya da değiştir, 3D'de
+  gez, co-op sorunlarını kontrol et, bölünmüş ekranda dene.
   Ayrıntılar ve harita yapanlar için ipuçları: HARITA-REHBERI.txt
 
 SORUN OLURSA

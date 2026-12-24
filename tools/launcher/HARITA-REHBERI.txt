@@ -13,10 +13,23 @@ açar. İki düğme işini görür:
 
 Harita yapmak
 -------------
-Bir editörle harita çiz, GAMEMAPS ve MAPHEAD dosyası olarak kaydet (.WL6
-ya da .SOD), sonra launcher'da "Harita ekle…" ile o GAMEMAPS dosyasını seç.
-Yaygın editörler: WDC, ChaosEdit, HWE, FloEdit, MapEdit. Launcher'ın kendi
-editörü hazırlanıyor.
+En kolayı launcher'daki "Harita editörü" (oyunun görünümünde):
+  - F4 / Aç: Haritalarım, orijinal oyunlar (salt okunur; değişiklik
+    Haritalarım'a kaydedilir) ve modlar. "Yeni harita": içinde başlangıç ve
+    çıkış olan tek odalı bir harita.
+  - Sağdaki sekmeler: Duvar, Kapı, Zemin, Nesne, Eşya, Düşman.
+    Sol tık çizer, sağ tık siler, orta tık (ya da Alt+tık) haritadan seçer,
+    Shift+sürükle dikdörtgen, Ctrl+tık doldurur. Tekerlek yakınlaştırır,
+    Boşluk+sürükle ya da oklar kaydırır. Ctrl+Z geri alır.
+  - Düşmanda yön, bekler/devriye ve hangi zorlukta çıkacağı seçilir.
+    Kapılar iki yanındaki duvarlara göre kendini döndürür.
+  - Haritadaki 2 3 4 kareleri diğer oyuncuların doğacağı yerdir.
+  - F3: haritada 3D yürü. F6: co-op kontrolü (satıra tıkla, yerini gösterir).
+    F5: seçtiğin oyuncu sayısıyla bölünmüş ekranda dene (F10 ile dön).
+  - F2: kaydet. Mod haritası kaydedilirken eski dosyalar .yedek olarak kalır.
+Başka bir editörle (WDC, ChaosEdit, HWE, FloEdit, MapEdit) yaptığın haritayı
+GAMEMAPS ve MAPHEAD olarak kaydet (.WL6 ya da .SOD), sonra "Harita ekle…"
+ile o GAMEMAPS dosyasını seç.
 
 Kurallar:
   - Harita 64x64 olmalı (bu motor başka boyut açmaz).
@@ -30,7 +43,8 @@ Kurallar:
 
 Co-op için ipuçları (2-4 oyuncu):
   - Tek başlangıç yeter: diğer oyuncular başlangıcın yanındaki boş karelerde
-    doğar. Başlangıcın etrafında en az 3 boş zemin karesi bırak.
+    (aynı odada) doğar. Başlangıcın 3 kare yakınında en az 3 boş zemin
+    karesi bırak; hiç yoksa oyun açılmaz.
   - Fazla oyuncuyla her düşmanın yanına bir kopya daha konur (co-op profiline
     göre). Düşmanları tek karelik dolaplara sıkıştırma, yanlarında boş yer
     olsun.
@@ -80,9 +94,22 @@ Two buttons do the work:
 
 Making a map
 ------------
-Draw it in an editor, save it as GAMEMAPS and MAPHEAD (.WL6 or .SOD), then
-pick that GAMEMAPS file with "Add a map…". Common editors: WDC, ChaosEdit,
-HWE, FloEdit, MapEdit. The launcher's own editor is on the way.
+Easiest: the launcher's "Map editor" (in the game's look):
+  - F4 / Open: My maps, the original games (read-only; changes are saved
+    into My maps) and mods. "New map": one room with a start and an exit.
+  - Tabs on the right: Walls, Doors, Floor, Objects, Items, Enemies.
+    Left click paints, right click erases, middle click (or Alt+click) picks
+    from the map, Shift+drag draws a rectangle, Ctrl+click fills. The wheel
+    zooms, Space+drag or the arrows scroll. Ctrl+Z undoes.
+  - Enemies: facing, standing/patrolling and from which difficulty.
+    Doors turn themselves to the walls on their sides.
+  - The 2 3 4 squares on the map show where the other players start.
+  - F3: walk through the map in 3D. F6: co-op check (click a line to see it).
+    F5: try it in split screen with the chosen number of players (F10 back).
+  - F2: save. When a mod's map is saved its old files stay as .yedek.
+Maps made in another editor (WDC, ChaosEdit, HWE, FloEdit, MapEdit): save
+them as GAMEMAPS and MAPHEAD (.WL6 or .SOD) and pick that GAMEMAPS file with
+"Add a map…".
 
 Rules:
   - The map must be 64x64 (the engine loads no other size).
@@ -95,8 +122,9 @@ Rules:
     the end of those works differently.
 
 Co-op tips (2-4 players):
-  - One start is enough: the others start on free squares next to it. Leave
-    at least 3 free floor squares around the start.
+  - One start is enough: the others start on free squares next to it (in
+    the same room). Leave at least 3 free floor squares within 3 squares of
+    the start; with none the game does not start.
   - With more players every enemy gets a copy next to it (by the co-op
     profile). Don't squeeze enemies into one-square closets.
   - With team exit on, everyone alive has to be within 5 squares of the

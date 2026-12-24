@@ -885,6 +885,8 @@ static void LoadSettings (void)
 
 static HANDLE gameProcess = NULL;
 static wchar_t gameDir[MAX_PATH];
+static int editorRunning = 0;           /* the editor may have added maps */
+static void FindTools (void);
 
 static DWORD WINAPI WaitThread (LPVOID p)
 {
@@ -1062,6 +1064,14 @@ static void GameEnded (DWORD code)
         }
         else if (!line[0])
             swprintf (statusText, 600, T (S_GAMEEND), (unsigned long) code);
+    }
+    if (editorRunning)
+    {
+        editorRunning = 0;
+        FindGames ();
+        FindTools ();
+        SetTexts ();
+        LoadSettings ();
     }
     FillStart ();                       /* a new save may be there now */
     ContinueText ();
@@ -1256,6 +1266,7 @@ static void StartEditor (int addMap)
     }
     CloseHandle (pi.hThread);
     gameProcess = pi.hProcess;
+    editorRunning = 1;
     ShowWindow (wnd, SW_HIDE);
     CreateThread (NULL, 0, WaitThread, pi.hProcess, 0, NULL);
 }
