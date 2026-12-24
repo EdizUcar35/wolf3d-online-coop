@@ -70,7 +70,7 @@ static const wchar_t *strTR[S_COUNT] =
     L"Yeni oyun", L"Oyunun kendi menüsü (kayıt yükleme vb.)",
     L"Kayıt %d: %hs", L"Bölüm:", L"Harita:", L"Zorluk:", L"Co-op kuralları",
     L"Profil:",
-    L"%d kişide: düşman canı ×%ls · boss canı ×%ls · düşen mermi ×%ls · duran düşmanlar ×%ls",
+    L"%d kişide: düşman canı ×%ls · boss canı ×%ls · düşen mermi ×%ls · ayakta duran düşman sayısı ×%ls",
     L"Silahlar yerde kalsın (herkes her silahı bir kez alır)",
     L"Bölüm çıkışı: yaşayan herkes asansörün yanında olmalı",
     L"Tam ekran", L"Başlat", L"Kapat",
@@ -82,7 +82,7 @@ static const wchar_t *strTR[S_COUNT] =
     L"Son oyun bir hatayla kapandı: %ls",
     L"Oyun başlatılamadı: %ls",
     L"Gizli", L"Mod için eksik dosyalar kopyalanamadı.",
-    L"Oyun kapandı."
+    L"Oyun hemen kapandı (çıkış kodu %lu). Oyun klasöründeki last-error.txt ve net-log.txt dosyalarına bak."
 };
 
 static const wchar_t *strEN[S_COUNT] =
@@ -93,7 +93,7 @@ static const wchar_t *strEN[S_COUNT] =
     L"Start", L"Start:", L"New game", L"The game's own menu (load a save etc.)",
     L"Save %d: %hs", L"Episode:", L"Map:", L"Difficulty:", L"Co-op rules",
     L"Profile:",
-    L"%d players: enemy HP ×%ls · boss HP ×%ls · dropped ammo ×%ls · standing enemies ×%ls",
+    L"%d players: enemy HP ×%ls · boss HP ×%ls · dropped ammo ×%ls · number of standing enemies ×%ls",
     L"Weapons stay on the floor (everyone takes each one once)",
     L"Level exit: every living player must be at the exit",
     L"Full screen", L"Play", L"Close",
@@ -105,7 +105,7 @@ static const wchar_t *strEN[S_COUNT] =
     L"The last game ended with an error: %ls",
     L"Could not start the game: %ls",
     L"Secret", L"Could not copy the missing files for the mod.",
-    L"The game has ended."
+    L"The game closed at once (exit code %lu). See last-error.txt and net-log.txt in the game folder."
 };
 
 static int lang = 0;                    /* 0 Turkish, 1 English */
@@ -821,6 +821,8 @@ static void GameEnded (DWORD code)
             MultiByteToWideChar (CP_UTF8, 0, line, -1, w, 400);
             swprintf (statusText, 600, T (S_LASTERROR), w);
         }
+        else if (!line[0])
+            swprintf (statusText, 600, T (S_GAMEEND), (unsigned long) code);
     }
     FillStart ();                       /* a new save may be there now */
     UpdateEnables ();
@@ -863,20 +865,20 @@ static void CreateControls (void)
     Ctl (L"STATIC", L"", 0, 22, 270, 100, 20, ID_DIFFLABEL);
     Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 130, 266, 378, 200, ID_DIFF);
 
-    Ctl (L"BUTTON", L"", BS_GROUPBOX, 10, 306, 510, 126, ID_RULESBOX);
+    Ctl (L"BUTTON", L"", BS_GROUPBOX, 10, 306, 510, 144, ID_RULESBOX);
     Ctl (L"STATIC", L"", 0, 22, 330, 100, 20, ID_PROFLABEL);
     Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 130, 326, 378, 200, ID_PROFILE);
-    Ctl (L"STATIC", L"", 0, 22, 356, 490, 20, ID_SUMMARY);
-    Ctl (L"STATIC", L"", 0, 22, 356, 490, 20, ID_HOSTNOTE);
-    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 22, 380, 490, 22, ID_WEAPONSTAY);
-    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 22, 404, 490, 22, ID_TEAMEXIT);
+    Ctl (L"STATIC", L"", 0, 22, 356, 490, 36, ID_SUMMARY);
+    Ctl (L"STATIC", L"", 0, 22, 356, 490, 36, ID_HOSTNOTE);
+    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 22, 396, 490, 22, ID_WEAPONSTAY);
+    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 22, 420, 490, 22, ID_TEAMEXIT);
 
-    Ctl (L"STATIC", L"", 0, 14, 440, 506, 50, ID_HELP);
-    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 500, 200, 24, ID_FULLSCREEN);
-    HWND play = Ctl (L"BUTTON", L"", BS_DEFPUSHBUTTON | WS_TABSTOP, 300, 496, 104, 32, ID_PLAY);
+    Ctl (L"STATIC", L"", 0, 14, 458, 506, 50, ID_HELP);
+    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 518, 200, 24, ID_FULLSCREEN);
+    HWND play = Ctl (L"BUTTON", L"", BS_DEFPUSHBUTTON | WS_TABSTOP, 300, 514, 104, 32, ID_PLAY);
     SendMessageW (play, WM_SETFONT, (WPARAM) bold, TRUE);
-    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 414, 496, 104, 32, ID_CLOSE);
-    Ctl (L"STATIC", L"", 0, 14, 536, 506, 36, ID_STATUS);
+    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 414, 514, 104, 32, ID_CLOSE);
+    Ctl (L"STATIC", L"", 0, 14, 554, 506, 36, ID_STATUS);
 }
 
 static LRESULT CALLBACK WndProc (HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -985,12 +987,26 @@ int WINAPI wWinMain (HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     wc.lpszClassName = L"Wolf3DCoopLauncher";
     RegisterClassW (&wc);
 
-    RECT r = { 0, 0, S (530), S (580) };
+    RECT r = { 0, 0, S (530), S (594) };
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect (&r, style, FALSE);
     wnd = CreateWindowExW (0, wc.lpszClassName, APPNAME, style,
         CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
         NULL, NULL, inst, NULL);
+    /* your own icon: icon.ico next to the launcher (window and taskbar) */
+    {
+        wchar_t ico[MAX_PATH];
+        swprintf (ico, MAX_PATH, L"%ls\\icon.ico", root);
+        if (FileExists (ico))
+        {
+            HICON big = (HICON) LoadImageW (NULL, ico, IMAGE_ICON,
+                GetSystemMetrics (SM_CXICON), GetSystemMetrics (SM_CYICON), LR_LOADFROMFILE);
+            HICON smallIcon = (HICON) LoadImageW (NULL, ico, IMAGE_ICON,
+                GetSystemMetrics (SM_CXSMICON), GetSystemMetrics (SM_CYSMICON), LR_LOADFROMFILE);
+            if (big) SendMessageW (wnd, WM_SETICON, ICON_BIG, (LPARAM) big);
+            if (smallIcon) SendMessageW (wnd, WM_SETICON, ICON_SMALL, (LPARAM) smallIcon);
+        }
+    }
     CreateControls ();
     SetTexts ();
     LoadSettings ();

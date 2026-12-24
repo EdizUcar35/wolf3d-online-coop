@@ -1956,9 +1956,18 @@ void CheckParameters(int argc, char *argv[])
     int numPlayers;
     int width, height;
 
+    char badArg[128] = "";
     for(int i = 1; i < argc; i++)
     {
         char *arg = argv[i];
+        const bool hadError = hasError;
+        const int argIndex = i;
+        // remember the first option that was wrong (for the error message)
+        struct BadArgNote
+        {
+            const bool &had; bool &err; char *out; const char *a;
+            ~BadArgNote () { if (err && !had && !out[0]) snprintf (out, 128, "%s", a); }
+        } badNote = { hadError, hasError, badArg, argv[argIndex] };
         if (Net::ParseArg (argc, argv, i, hasError))
             ;
         else if (Coop::ParseArg (argc, argv, i, hasError))
@@ -2160,7 +2169,7 @@ void CheckParameters(int argc, char *argv[])
             else
             {
                 numPlayers = atoi(argv[i]);
-                if (numPlayers <= 0 || numPlayers >= LWMP_MAX_PLAYERS)
+                if (numPlayers <= 0 || numPlayers > LWMP_MAX_PLAYERS)
                 {
                     hasError = true;
                 }
@@ -2332,6 +2341,13 @@ void CheckParameters(int argc, char *argv[])
             " --zombieharvestermode  Enables zombie harvester mode\n"
             , defaultSampleRate
         );
+        if (hasError)
+        {
+            char msg[200];
+            snprintf (msg, sizeof (msg), "Wrong command line option: %s",
+                badArg[0] ? badArg : "?");
+            ShowQuitError (msg);
+        }
         exit(1);
     }
 
