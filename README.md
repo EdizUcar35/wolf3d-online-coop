@@ -4,12 +4,16 @@ Two-player co-op for **Wolfenstein 3D** and **Spear of Destiny** (including
 the mission packs *Return to Danger* and *Ultimate Challenge*), based on
 **SplitWolf**, a Wolf4SDL fork with local split-screen multiplayer.
 
-- **Split-screen on one PC** – works now. One player on the keyboard, one on
-  a gamepad, side by side.
-- **Internet co-op (two PCs, peer to peer)** – in development. No Hamachi or
-  other VPN tool will be needed: the game will connect the two PCs itself
-  (UDP hole punching with a copy-paste join code). Progress:
+- **Split-screen on one PC** – one player on the keyboard, others on
+  gamepads, side by side (2-4 players).
+- **Internet co-op (two PCs, peer to peer)** – no Hamachi or other VPN
+  tool: the game connects the two PCs itself (UDP hole punching with a
+  copy-paste code shown in the game window). Shared pause, saves, an
+  overlay map, automatic resync if the games ever differ. Details:
   [docs/NETPLAY.md](docs/NETPLAY.md).
+- **Launcher** – one window to pick the game (Wolfenstein 3D, Spear of
+  Destiny, the mission packs, data-only mods), split screen / host / join,
+  level, difficulty and co-op balance rules.
 
 **This repository contains no game data.** You need your own copy of
 Wolfenstein 3D and/or Spear of Destiny (Steam or GOG versions work).
@@ -27,29 +31,35 @@ repository built on the same code:
 | Keyboard + gamepad (PS4/PS5 and anything in `gamecontrollerdb.txt`) | works |
 | Deterministic game logic for lockstep netplay (state hash identical on replays) | done |
 | Network input format, local-only view per PC | done |
-| UDP transport, host/join, join code without VPN | in development |
+| UDP transport, host/join, join code without VPN | works (played over the internet) |
+| Co-op balance profiles (enemy/boss HP, dropped ammo, extra enemies), weapons stay, team exit | works |
+| Launcher (Windows) with game list, mission packs, mods folder | new |
 
-## Quick start (split-screen)
+## Quick start
 
-1. Build the `.exe` files or take them from a release (see
-   [docs/INSTALL.md](docs/INSTALL.md)).
-2. Put them in one folder with your game data files, SplitWolf's `lwmp`
-   folder, `SDL2.dll`, `SDL2_mixer.dll` and `gamecontrollerdb.txt`.
-3. Start one of the `.bat` files from [`play/`](play/):
+1. Build the `.exe` files (see [docs/INSTALL.md](docs/INSTALL.md)) or take
+   them from a release.
+2. Lay out the folder like this (game data from your own copy):
 
-   | File | Game |
-   |---|---|
-   | `1-Wolf3D-Coop.bat` | Wolfenstein 3D |
-   | `2-SoD-Coop.bat` | Spear of Destiny |
-   | `3-SoD-Mission2-Coop.bat` | Return to Danger |
-   | `4-SoD-Mission3-Coop.bat` | Ultimate Challenge |
+   ```
+   Wolf3D-Coop\
+     Wolf3D-Coop.exe             launcher (tools/build-launcher.sh)
+     games\wolf3d\               game.ini (tools/launcher/games/wolf3d),
+                                 splitwolf-*.exe, SDL2.dll, SDL2_mixer.dll,
+                                 gamecontrollerdb.txt, lwmp\, *.WL6, *.SOD,
+                                 *.SD2, *.SD3
+     mods\<name>\                data-only mods (optional)
+   ```
+3. Start `Wolf3D-Coop.exe`. Without the launcher, the scripts in
+   [`play/`](play/) start the games directly.
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
 | `splitwolf/` | SplitWolf source with the co-op and netplay changes |
-| `tools/` | Build scripts (Windows cross-compile, Linux test build) |
+| `tools/` | Build scripts (Windows cross-compile, Linux test build, launcher) |
+| `tools/launcher/` | Launcher source, its `game.ini` and readme |
 | `play/` | Start scripts for Windows |
 | `docs/` | Install guide and netplay design |
 

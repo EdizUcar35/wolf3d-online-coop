@@ -1,4 +1,4 @@
-# Netplay plan (work in progress)
+# Netplay
 
 Goal: two (later more) players on different PCs and different networks, each
 with their own full screen, playing the same SplitWolf game in sync. No
@@ -25,10 +25,10 @@ per-player input and state (`_mp` variables).
 | 2 | Fix what the harness finds | **done** for normal play (see below) |
 | 3 | Network input format `NetCmd` (`lw_netcmd.h`, 8 bytes per player per frame); Weltuntergang keys 5/6 travel inside it | **done** |
 | 4 | Same internal render size on every machine, window shows only the local view (`lwNetView`, test option `--netview N`) | **done** |
-| 5 | UDP transport (`lw_net.cpp`, own small protocol over `lw_netsock.cpp`), host/join, 3-frame input delay, every packet repeats unconfirmed inputs, hash check every 35 frames, desync message, `net-log.txt` | **test version** (local tests: in sync with 15 % packet loss) |
+| 5 | UDP transport (`lw_net.cpp`, own small protocol over `lw_netsock.cpp`), host/join, input delay from the round trip, every packet repeats unconfirmed inputs, hash check every 35 frames, automatic resync, `net-log.txt` | **done** (played over the internet; local tests in sync with 15 % packet loss) |
 | 6 | Session control: same exe + data hash + options, host starts the level, shared spawn seed, game over returns to the lobby | todo |
 | 7 | Internet without a VPN: STUN + UDP hole punching with a copy-paste join code (`--netcode`, `--peer`); UPnP port mapping; optional relay server for CGNAT | **code + hole punching: test version**; UPnP / relay todo |
-| 8 | 70 Hz, full screen with 4:3 aspect ("sharp bilinear" scaling), normal-size status bar, sounds heard from the local player, shared pause with a per-player settings menu; host/join menu in the game, release | **done** except the in-game host/join menu |
+| 8 | 70 Hz, full screen with 4:3 aspect ("sharp bilinear" scaling), normal-size status bar, sounds heard from the local player, shared pause with a per-player settings menu, connection screen in the game window, launcher | **done** |
 
 ## Connecting across networks without Hamachi
 
@@ -84,40 +84,51 @@ up to 8000 frames, deaths and respawns included).
 - Game over leaves the play loop into menus and title demos that run on the
   wall clock; in netplay it will end the session instead.
 
-## Step 5 plan (transport)
+## How to run
 
-- UDP via ENet, one socket; peers send every frame's local `NetCmd`s plus
-  the last few unacknowledged ones (packet loss costs nothing extra).
-- Input delay 2–3 frames (57–86 ms at 35 Hz); a frame is run when all
-  commands for it are there, otherwise the game waits.
-- Every 35 frames each peer sends its state hash; a mismatch stops the game
-  with "desync at frame N".
-- Session start: host sends level, difficulty, options, `lwSpawnSeed`, exe
-  and data checksums; both start from frame 0 together.
-
-## Test version (how to run)
-
-Both PCs need the same exe and the same game data.
+The launcher (`Wolf3D-Coop.exe`, `tools/launcher/`) is the easy way: pick
+the game, "online: host" or "online: join", the level and the co-op rules,
+Play. By hand:
 
 ```
-splitwolf-wolf3d.exe --host --tedlevel 0 --normal --windowed
-splitwolf-wolf3d.exe --join --windowed
+splitwolf-wolf3d.exe --host --tedlevel 0 --normal [--coop balanced]
+splitwolf-wolf3d.exe --join
 ```
 
-Both print this PC's code (public ip:port from STUN, asked on the game's own
-UDP port) and wait in the console for the other player's code. The code must
-come from the running game: many routers give every new socket a new public
-port, so a code taken by another program goes stale (first internet test:
-the joiner's router mapped port 41500 to 23132, then to another port for
-the game). On a LAN, give addresses directly:
-`--host --peer 192.168.1.20` / `--join 192.168.1.7`. `--netcode` only
-prints a code and a NAT check.
+Both open the connection screen in the game window: this PC's code (public
+ip:port from STUN, asked on the game's own UDP port, also copied to the
+clipboard) and a box for the other player's code (type it or paste it with
+Ctrl+V, Enter; a wrong code can be corrected and entered again). The host
+does not always need the other code: on open NATs the joining PC's first
+packet is enough. The code must come from the running game: many routers
+give every new socket a new public port, so a code taken by another program
+goes stale. On a LAN or with a forwarded port, give addresses directly:
+`--host --peer 192.168.1.20` / `--join 192.168.1.7` (no connection screen).
+`--netcode` only prints a code and a NAT check.
 
-`play/5-Online-Host.bat` and `play/6-Online-Join.bat` do these steps with
-prompts. Netplay always runs two players with the 2x1 layout at 1280x400
-internally; each window shows its own player. No menu, pause or saving in a
-session; F10 leaves. Options: `--netport N` (own UDP port, default 41500),
-`--netdelay N` (input delay in frames).
+Netplay always runs two players with the 2x1 layout at 1280x400
+internally; each window shows its own player. F10 leaves. Options:
+`--netport N` (own UDP port, default 41500), `--netdelay N` (input delay in
+frames), `--loadslot N` (host: start from netplay save N). Errors are shown
+in a message box and written to `last-error.txt` (the launcher starts the
+game without a console).
+
+## Resync
+
+Every 35 frames both PCs compare a hash of the game state. When they differ,
+the side that notices puts a "resync" bit into its next input. At the end of
+the frame that input belongs to, both games stop (the same frame on both),
+the host saves its game into `net-resync.sav` (plus the few things a save
+does not hold: play state, spear flag, who finished the level), the other
+PC fetches the file in 1 KB pieces, and both load it, so both continue from
+identical states; pointers and counters a save does not keep are reset the
+same way on both. Hashes from before the resync are ignored, and a request
+that left before the resync was done does not start a second one (requests
+in the `delay + 1` frames after it are dropped on both sides). Four resyncs
+within a minute end the session with a message. Test builds:
+`NETT_DESYNC=<frame>` spoils one PC's state at that frame; the hashes match
+again from the resync on (Wolfenstein 3D, Spear of Destiny, Weltuntergang,
+also with 10 % packet loss).
 
 ## In a session
 
@@ -141,6 +152,26 @@ session; F10 leaves. Options: `--netport N` (own UDP port, default 41500),
 
 ## Co-op rules, map and saves (both repositories)
 
+- Balance profiles (`lw_coop.cpp`, `--coop classic|light|balanced|hard`,
+  chosen by the host and sent to the other PC), per extra player:
+
+  | profile | enemy HP | boss HP | dropped ammo | standing enemies |
+  |---|---|---|---|---|
+  | classic (SplitWolf) | +0 % | +75 % | +0 % | +100 % |
+  | light | +25 % | +100 % | +25 % | +115 % |
+  | balanced (default) | +50 % | +150 % | +50 % | +130 % |
+  | hard | +100 % | +200 % | +100 % | +150 % |
+
+  "Standing enemies +130 %" = SplitWolf's one copy next to every standing
+  enemy plus a 30 % chance of a second; which enemies get the extra copy
+  comes from a hash of the map spot, the same on every PC and every replay.
+- `--weaponstay 1`: machine guns, chain guns (and Weltuntergang's rifle)
+  stay on the floor; every player can take each one once (a per-player bit
+  in the static object's flags, so saves keep it). `--teamexit 1`: the exit
+  switch only works when every living player is within 5 tiles of it;
+  otherwise "WAIT FOR P2 AT THE EXIT" shows for the one who pressed it and
+  "P1 IS WAITING AT THE EXIT" for the others. Both are on by default except
+  in the classic profile. Test builds: `NETT_EXITTEST=<frame>` checks it.
 - Lives: one counter for the whole team, 3 to start (1UPs add to it; no
   more infinite lives in co-op). Whoever dies while it is at 0 ends the
   level for everybody: it restarts, counter back to 3. (Weltuntergang keeps

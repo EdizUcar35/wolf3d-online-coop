@@ -4,8 +4,9 @@
 // player's input (a NetCmd, 8 bytes) for frame f + delay; a frame is only
 // simulated when both players' inputs for it are there. Same inputs and a
 // deterministic game give the same game on both machines. Every 35 frames
-// the machines compare a hash of the game state; a mismatch stops the
-// session ("desync").
+// the machines compare a hash of the game state. When they differ
+// ("desync"), both games stop after the same frame, the host's game state
+// is copied to the other PC and both load it ("resync").
 //
 //   host:  splitwolf --split 2 --splitlayout 2x1 --res 1280 400 --host [port]
 //   join:  splitwolf --split 2 --splitlayout 2x1 --res 1280 400 --join addr[:port]
@@ -32,15 +33,19 @@ extern statetype s_grdstand;
 extern int param_difficulty;
 extern int param_tedlevel;
 extern GameMode::e param_defaultgamemode;
+#ifdef NET_TEST
+void CoopExitTest (void);       // lw_coop.cpp
+#endif
 
 namespace Net
 {
     // 70 frames per second: one Wolf3D tic per frame, like the original game
-    enum { PROTOCOL = 3, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
+    enum { PROTOCOL = 4, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
            HASH_EVERY = 35, HASHRING = 64, FRAME_TICS = 1 };
     enum PacketType { P_HELLO = 1, P_WELCOME, P_GO, P_CMD, P_PING, P_BYE,
                       P_PAUSE, P_SAVE, P_FILEREQ, P_FILEDATA,
-                      P_SYNC, P_SYNCACK, P_START };
+                      P_SYNC, P_SYNCACK, P_START,
+                      P_RSREQ, P_RSDATA, P_RSDONE };
     enum Welcome { WS_OK = 0, WS_PROTOCOL, WS_BUILD, WS_DATA, WS_FULL };
     static const uint32_t MAGIC = 0x314e5753;      // "SWN1"
 
@@ -96,6 +101,25 @@ namespace Net
     static int peerHashFrame[HASHRING];
     static int lastHashFrame = -1;
     static uint32_t lastHash = 0;
+
+    // resync: a hash mismatch puts NETCMD_RESYNC into our next input; at
+    // the end of the frame that input belongs to, both PCs stop, the host
+    // saves its game, the other PC fetches the file, and both load it
+    static bool wantResync = false;         // we saw different hashes
+    static bool resyncNow = false;          // resync after this frame
+    static int resyncFrame = -1;            // last resync came after this
+    static int resyncIgnoreUntil = -1;      // late requests for that one
+    static int resyncGen = 0;               // resyncs so far (both sides)
+    static int resyncDone = 0;              // we have loaded resync no.
+    static int remoteResyncDone = 0;        // the other side has
+    static int resyncHistory[4] = { -100000, -100000, -100000, -100000 };
+    static uint8_t *rsData = NULL;          // host: the state to send
+    static uint32_t rsSize = 0, rsHash = 0;
+    static int rsDataGen = -1;
+    static uint8_t *rsRecv = NULL;          // other side: what arrived
+    static uint32_t rsRecvSize = 0, rsRecvHash = 0, rsHave = 0;
+    static int rsRecvGen = -1;
+    static bool rsGotData = false;
 
     static uint32_t lastRecvMs = 0;
 
@@ -449,122 +473,310 @@ namespace Net
         exit (code[0] ? 0 : 1);
     }
 
-    // Keeps the NAT mapping of our game port open while the players swap
-    // codes (home routers forget idle UDP mappings after 30 s or so).
-    static SDL_atomic_t keepRun;
+    // STUN server that keeps the NAT mapping of our game port open while
+    // the players swap codes (routers forget idle UDP mappings after 30 s)
     static NetAddr keepServer;
-    static int KeepAlive (void *)
-    {
-        while (SDL_AtomicGet (&keepRun))
-        {
-            for (int k = 0; k < 100 && SDL_AtomicGet (&keepRun); k++)
-                SDL_Delay (100);
-            if (!SDL_AtomicGet (&keepRun))
-                break;
-            uint8_t req[20];
-            memset (req, 0, sizeof (req));
-            req[1] = 0x01;
-            req[4] = 0x21; req[5] = 0x12; req[6] = 0xA4; req[7] = 0x42;
-            req[8] = (uint8_t) SDL_GetTicks ();
-            NS_Send (req, sizeof (req), keepServer);
-        }
-        return 0;
-    }
 
-    static void ReadLine (char *buf, size_t size)
-    {
-        buf[0] = 0;
-        if (!fgets (buf, (int) size, stdin))
-            buf[0] = 0;
-        char *p = buf;
-        while (*p == ' ' || *p == '\t')
-            p++;
-        memmove (buf, p, strlen (p) + 1);
-        size_t n = strlen (buf);
-        while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r' ||
-            buf[n - 1] == ' ' || buf[n - 1] == '\t'))
-            buf[--n] = 0;
-    }
+    // Before the game window opens: open the game's UDP port. Unless the
+    // other side's address was given on the command line, the connection
+    // screen (Lobby, below) then gets our code from STUN on that same port
+    // and asks for the other player's code. Using the game's own port
+    // matters: many routers give every new socket a new public port, so a
+    // code from another program would be wrong.
+    static bool lobby = false;
 
-    // Before the game window opens: open the game's UDP port, and unless
-    // the other side's address was given, get our code from STUN on that
-    // same port, show it and ask for the other player's code. Using the
-    // game's own port matters: many routers give every new socket a new
-    // public port, so a code from another program would be wrong.
     void Prepare (void)
     {
         if (role == R_NONE || codeMode)
             return;
         OpenSocket (LocalPort ());
         socketOpen = true;
+        lobby = role == R_HOST ? !peerAddr[0] : !joinAddr[0];
+    }
 
-        const bool needCode = role == R_HOST ? !peerAddr[0] : !joinAddr[0];
-        if (!needCode)
-            return;
+    //----------------------------------------------------------------------
+    // connection screen: shows this PC's code, takes the other player's
+    // code (typed or pasted), and the state of the connection
 
-        SDL_Init (SDL_INIT_VIDEO);
-        char code[64];
-        const char *nat;
-        printf ("\nGetting this PC's code...\n");
-        fflush (stdout);
-        bool haveServer = true;
-        GetCode (code, sizeof (code), &nat, &keepServer);
-        WriteCodeFile (code, nat);
-        if (!code[0])
-        {
-            haveServer = false;
-            printf ("CODE: -\nNAT: %s\n", nat);
-            Quit ("Netplay: could not get this PC's code (no answer from the "
-                "STUN servers). Check the internet connection and the firewall.");
-        }
-        SDL_SetClipboardText (code);
-        printf ("\n  CODE: %s      (copied to the clipboard)\n  NAT:  %s\n\n",
-            code, nat);
-        printf ("Send your CODE to the other player and wait for theirs.\n"
-            "Keep this window open (the code works only while it is open).\n\n");
-        printf (role == R_HOST ? "Paste player 2's code and press Enter: "
-                               : "Paste the host's (player 1) code and press Enter: ");
-        fflush (stdout);
+    static char myCode[64];
+    static const char *myNat = "";
+    static char field[48];                  // the other player's code
+    static char status[120];
+    static bool statusBad = false;
+    static uint32_t lastKeep = 0, lastDraw = 0;
+    static bool lobbyShown = false;
 
-        SDL_Thread *keeper = NULL;
-        if (haveServer)
-        {
-            SDL_AtomicSet (&keepRun, 1);
-            keeper = SDL_CreateThread (KeepAlive, "netkeep", NULL);
-        }
-        char line[256];
+    static void SetStatus (bool bad, const char *fmt, ...)
+    {
+        va_list ap;
+        va_start (ap, fmt);
+        vsnprintf (status, sizeof (status), fmt, ap);
+        va_end (ap);
+        statusBad = bad;
+        lastDraw = 0;
+    }
+
+    // text that fits: cut at the end if wider than maxw
+    static void Fit (char *out, size_t size, const char *s, int maxw)
+    {
+        snprintf (out, size, "%s", s);
+        word w, h;
         for (;;)
         {
-            ReadLine (line, sizeof (line));
-            NetAddr test;
-            if (line[0] && Resolve (line, DEFAULT_PORT, test))
+            VW_MeasurePropString (out, &w, &h);
+            const size_t n = strlen (out);
+            if (w <= maxw || n == 0)
                 break;
-            if (feof (stdin))
-                Quit ("Netplay: no code was entered.");
-            printf ("That does not look like a code (example: 85.107.92.172:23132)."
-                " Try again: ");
-            fflush (stdout);
+            out[n - 1] = 0;
         }
-        if (keeper)
+    }
+
+    static void Center (int y, const char *s)
+    {
+        char t[160];
+        Fit (t, sizeof (t), s, WindowW - 8);
+        word w, h;
+        VW_MeasurePropString (t, &w, &h);
+        PrintX = WindowX + (WindowW - w) / 2;
+        PrintY = y;
+        US_Print (t);
+    }
+
+    static void Left (int x, int y, const char *s)
+    {
+        char t[160];
+        Fit (t, sizeof (t), s, 310 - x);
+        PrintX = x;
+        PrintY = y;
+        US_Print (t);
+    }
+
+    static void DrawLobby (void)
+    {
+        int c;
+        CA_CacheGrChunk (STARTFONT);
+        CA_CacheGrChunk (STARTFONT + 1);
+        for (LWMP_NONSPLIT(c))
         {
-            SDL_AtomicSet (&keepRun, 0);
-            SDL_WaitThread (keeper, NULL);
-        }
-        Log ("my code %s (NAT %s), other player's code %s", code, nat, line);
-        if (role == R_HOST)
-            snprintf (peerAddr, sizeof (peerAddr), "%s", line);
-        else
-        {
-            snprintf (joinAddr, sizeof (joinAddr), "%s", line);
-            char *c = strrchr (joinAddr, ':');
-            if (c)
+            VWB_Bar (0, 0, 320, 200, BORDCOLOR);
+            DrawWindow (10, 8, 300, 184, BKGDCOLOR);
+            fontnumber = 1;
+            WindowX = 10;
+            WindowW = 300;
+
+            SETFONTCOLOR (READHCOLOR, BKGDCOLOR);
+            Center (14, "ONLINE CO-OP");
+            fontnumber = 0;                     // the small font from here
+            SETFONTCOLOR (TEXTCOLOR, BKGDCOLOR);
+            Center (30, role == R_HOST ? "You start the game (player 1)"
+                                       : "You join the game (player 2)");
+
+            Left (22, 48, "Your code:");
+            SETFONTCOLOR (HIGHLIGHT, BKGDCOLOR);
+            fontnumber = 1;
+            Left (94, 46, myCode[0] ? myCode : "-");
+            fontnumber = 0;
+            SETFONTCOLOR (TEXTCOLOR, BKGDCOLOR);
+            Left (22, 60, myCode[0] ? "Send it to your friend. It is copied,"
+                                    : "No answer from the internet:");
+            Left (22, 70, myCode[0] ? "Ctrl+C copies it again."
+                                    : "LAN or port forwarding only.");
+            if (myNat[0])
             {
-                *c = 0;
-                port = atoi (c + 1);
+                char nat[48];
+                snprintf (nat, sizeof (nat), "Network check: %.30s", myNat);
+                char *sp = strchr (nat + 15, ' ');     // first word only
+                if (sp) *sp = 0;
+                Left (22, 82, nat);
+            }
+
+            Left (22, 100, role == R_HOST ? "Your friend's code:"
+                                          : "The host's code:");
+            VWB_Bar (22, 111, 276, 18, BORD2COLOR);
+            VWB_Bar (23, 112, 274, 16, 0);
+            SETFONTCOLOR (HIGHLIGHT, 0);
+            fontnumber = 1;
+            Left (27, 114, field);
+            if ((SDL_GetTicks () / 400) & 1)
+                VWB_Bar (PrintX + 1, 114, 2, 11, HIGHLIGHT);  // cursor
+            fontnumber = 0;
+            SETFONTCOLOR (TEXTCOLOR, BKGDCOLOR);
+            Left (22, 134, "Ctrl+V: paste    Enter: connect");
+
+            SETFONTCOLOR (statusBad ? 0x28 : READHCOLOR, BKGDCOLOR);
+            Center (152, status);
+            SETFONTCOLOR (TEXTCOLOR, BKGDCOLOR);
+            Center (174, "Esc or F10: quit");
+        }
+        VW_UpdateScreen ();
+        if (screenfaded)
+            VW_FadeIn ();
+        lobbyShown = true;
+    }
+
+    static void AddChars (const char *s)
+    {
+        size_t n = strlen (field);
+        for (; *s && n < sizeof (field) - 1; s++)
+        {
+            char ch = *s;
+            if (ch == ' ' || ch == ',' || ch == ';')
+                ch = ':';
+            if ((ch >= '0' && ch <= '9') || ch == '.' || ch == ':' ||
+                ch == '-' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
+                field[n++] = ch;
+        }
+        field[n] = 0;
+    }
+
+    // Window events and typing while the connection screen is up. Returns
+    // true when Enter was pressed on a code that can be read.
+    static bool LobbyPump (void)
+    {
+        bool submit = false;
+#ifdef NET_TEST
+        // tests: NETT_CODE="ms@code" types the code and presses Enter
+        static const char *testCode = getenv ("NETT_CODE");
+        static bool testTyped = false;
+        if (testCode && !testTyped && strchr (testCode, '@') &&
+            (int) SDL_GetTicks () >= atoi (testCode))
+        {
+            field[0] = 0;
+            AddChars (strchr (testCode, '@') + 1);
+            testTyped = true;
+            submit = true;
+        }
+#endif
+        SDL_Event ev;
+        while (SDL_PollEvent (&ev))
+        {
+            switch (ev.type)
+            {
+                case SDL_QUIT:
+                    Quit ("Netplay: you left the session.");
+                    break;
+                case SDL_TEXTINPUT:
+                    AddChars (ev.text.text);
+                    lastDraw = 0;
+                    break;
+                case SDL_KEYDOWN:
+                {
+                    const SDL_Keycode k = ev.key.keysym.sym;
+                    const bool ctrl = (ev.key.keysym.mod & KMOD_CTRL) != 0;
+                    if (k == SDLK_ESCAPE || k == SDLK_F10)
+                        Quit ("Netplay: you left the session.");
+                    else if (k == SDLK_BACKSPACE && field[0])
+                        field[strlen (field) - 1] = 0;
+                    else if (ctrl && k == SDLK_v && SDL_HasClipboardText ())
+                    {
+                        char *clip = SDL_GetClipboardText ();
+                        field[0] = 0;
+                        if (clip)
+                        {
+                            char *p = clip;                 // first line only
+                            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+                                p++;
+                            char *e = p;
+                            while (*e && *e != '\r' && *e != '\n')
+                                e++;
+                            *e = 0;
+                            while (e > p && (e[-1] == ' ' || e[-1] == '\t'))
+                                *--e = 0;
+                            AddChars (p);
+                            SDL_free (clip);
+                        }
+                    }
+                    else if (ctrl && k == SDLK_c && myCode[0])
+                    {
+                        SDL_SetClipboardText (myCode);
+                        SetStatus (false, "Your code is copied.");
+                    }
+                    else if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
+                    {
+                        NetAddr test;
+                        if (!field[0])
+                            SetStatus (true, "Type or paste the code first.");
+                        else if (!strchr (field, ':'))
+                            SetStatus (true, "The code needs the port too "
+                                "(like 85.107.92.172:23132).");
+                        else if (!Resolve (field, DEFAULT_PORT, test))
+                            SetStatus (true, "That is not a code (example: "
+                                "85.107.92.172:23132).");
+                        else
+                            submit = true;
+                    }
+                    lastDraw = 0;
+                    break;
+                }
+                case SDL_WINDOWEVENT:
+                    lastDraw = 0;
+                    break;
+                default:
+                    break;
             }
         }
-        printf ("\nStarting the game window...\n");
-        fflush (stdout);
+        const uint32_t now = SDL_GetTicks ();
+        // keep this port's mapping in the router alive while we wait
+        if (myCode[0] && now - lastKeep > 10000)
+        {
+            uint8_t req[20];
+            memset (req, 0, sizeof (req));
+            req[1] = 0x01;
+            req[4] = 0x21; req[5] = 0x12; req[6] = 0xA4; req[7] = 0x42;
+            req[8] = (uint8_t) now;
+            NS_Send (req, sizeof (req), keepServer);
+            lastKeep = now;
+        }
+        if (now - lastDraw > 200)
+        {
+            DrawLobby ();
+            lastDraw = now;
+        }
+        return submit;
+    }
+
+    // Our code first: the screen comes up, then STUN (a second or two).
+    static void LobbyStart (void)
+    {
+        if (!lobby)
+            return;
+        SDL_StartTextInput ();
+        myCode[0] = 0;
+        SetStatus (false, "Getting your code ...");
+        DrawLobby ();
+        GetCode (myCode, sizeof (myCode), &myNat, &keepServer);
+        WriteCodeFile (myCode, myNat);
+        if (myCode[0])
+        {
+            SDL_SetClipboardText (myCode);
+            Log ("my code %s (NAT %s)", myCode, myNat);
+            SetStatus (false, role == R_HOST ?
+                "Paste your friend's code and press Enter." :
+                "Paste the host's code and press Enter.");
+        }
+        else
+        {
+            Log ("no code: %s", myNat);
+            SetStatus (true, "No answer from the internet (firewall?).");
+        }
+        lastKeep = SDL_GetTicks ();
+    }
+
+    static void LobbyEnd (void)
+    {
+        if (!lobby)
+            return;
+        SDL_StopTextInput ();
+        lobby = false;
+    }
+
+    // keeps the screen and the window alive in the connection loops
+    static bool ConnPump (void)
+    {
+        if (lobby)
+            return LobbyPump ();
+        Pump ();
+        return false;
     }
 
     //----------------------------------------------------------------------
@@ -664,6 +876,7 @@ namespace Net
         int32_t tedlevel;
         uint8_t difficulty, gamemode, viewsize, delay;
         uint32_t loadSize, loadHash;        // 0 = new game
+        uint8_t coop[3];                    // co-op rules (lw_coop.cpp)
     };
 
     static void PutSettings (Buf &b, const Settings &s)
@@ -676,6 +889,8 @@ namespace Net
         b.u8 (s.delay);
         b.u32 (s.loadSize);
         b.u32 (s.loadHash);
+        for (int k = 0; k < 3; k++)
+            b.u8 (s.coop[k]);
     }
 
     static Settings GetSettings (Rd &r)
@@ -689,6 +904,8 @@ namespace Net
         s.delay = r.u8 ();
         s.loadSize = r.u32 ();
         s.loadHash = r.u32 ();
+        for (int k = 0; k < 3; k++)
+            s.coop[k] = r.u8 ();
         return s;
     }
 
@@ -729,9 +946,11 @@ namespace Net
             NewViewSize (viewsize);
         }
         lwNetView = localIndex;
+        Coop::Set (s.coop);
         Log ("settings: level %d, difficulty %d, mode %d, viewsize %d, "
             "delay %d, seed %u", s.tedlevel, s.difficulty, s.gamemode,
             s.viewsize, s.delay, (unsigned) s.seed);
+        Log ("co-op rules %s", Coop::Describe ());
     }
 
     static void HostWait (void)
@@ -745,6 +964,7 @@ namespace Net
         s.viewsize = (uint8_t) viewsize;
         s.delay = (uint8_t) delay;
         s.loadSize = s.loadHash = 0;
+        Coop::Get (s.coop);
         if (loadSlot >= 0)
         {
             snprintf (loadPath, sizeof (loadPath), "%s", NetSavePath (loadSlot));
@@ -781,9 +1001,29 @@ namespace Net
         uint32_t lastPunch = 0;
 
         bool welcomed = false;
+        const uint32_t waitStart = SDL_GetTicks ();
+        uint32_t punchStart = waitStart;
         for (;;)
         {
-            Pump ();
+            if (ConnPump ())                    // a code was entered
+            {
+                if (Resolve (field, DEFAULT_PORT, punch))
+                {
+                    snprintf (peerAddr, sizeof (peerAddr), "%s", field);
+                    punching = true;
+                    punchStart = SDL_GetTicks ();
+                    Log ("sending to player 2's code %s (hole punching)",
+                        AddrStr (punch));
+                }
+            }
+            if (lobby && !welcomed && punching)
+            {
+                const unsigned secs = (SDL_GetTicks () - punchStart) / 1000;
+                if (secs < 20)
+                    SetStatus (false, "Connecting to your friend ... %u s", secs);
+                else
+                    SetStatus (true, "No answer yet (%u s). Check both codes.", secs);
+            }
             if (punching && !welcomed && SDL_GetTicks () - lastPunch > 250)
             {
                 Buf p;
@@ -826,11 +1066,19 @@ namespace Net
                     {
                         if (!welcomed)
                             Log ("player 2 at %s", AddrStr (from));
+                        if (lobby)
+                            SetStatus (false, "Your friend is here. Starting ...");
                         peer = from;
                         welcomed = true;
                     }
                     else
+                    {
                         Log ("refused %s: status %d", AddrStr (from), status);
+                        if (lobby)
+                            SetStatus (true, status == WS_DATA ?
+                                "Your friend has different game files." :
+                                "Your friend has another version of the game.");
+                    }
                 }
                 else if (welcomed && SameAddr (from, peer) &&
                     type == P_FILEREQ && haveLoad)
@@ -875,7 +1123,10 @@ namespace Net
         Log ("receiving the host's save (%u bytes)", (unsigned) loadSize);
         while (have < loadSize)
         {
-            Pump ();
+            ConnPump ();
+            if (lobby)
+                SetStatus (false, "Getting the host's save ... %u%%",
+                    (unsigned) ((uint64_t) have * 100 / loadSize));
             const uint32_t now = SDL_GetTicks ();
             if (now - start > 60000)
                 Quit ("Netplay: could not receive the host's save file.");
@@ -923,6 +1174,13 @@ namespace Net
 
     static void JoinConnect (void)
     {
+        if (lobby)                              // wait for the host's code
+        {
+            while (!ConnPump ())
+                SDL_Delay (10);
+            snprintf (joinAddr, sizeof (joinAddr), "%s", field);
+            port = DEFAULT_PORT;
+        }
         if (!Resolve (joinAddr, port, peer))
             Quit ("Netplay: cannot read the host's code \"%s\"", joinAddr);
 
@@ -933,11 +1191,29 @@ namespace Net
         uint32_t start = SDL_GetTicks (), lastHello = 0;
         for (;;)
         {
-            Pump ();
+            if (ConnPump ())                    // a corrected code
+            {
+                NetAddr again;
+                if (Resolve (field, DEFAULT_PORT, again))
+                {
+                    peer = again;
+                    start = SDL_GetTicks ();
+                    lastHello = 0;
+                    Log ("joining %s instead", AddrStr (peer));
+                }
+            }
             uint32_t now = SDL_GetTicks ();
             Title ("Connecting to %s ... %us (F10 = quit)", AddrStr (peer),
                 (unsigned) ((now - start) / 1000));
-            if (now - start > 120000)
+            if (lobby)
+            {
+                const unsigned secs = (now - start) / 1000;
+                if (secs < 20)
+                    SetStatus (false, "Connecting to the host ... %u s", secs);
+                else
+                    SetStatus (true, "No answer yet (%u s). Check both codes.", secs);
+            }
+            if (now - start > (lobby ? 300000u : 120000u))
                 Quit ("Netplay: no answer from %s after 2 minutes.\n\n"
                     "Check that both of you entered each other's code and that\n"
                     "the host's game is waiting. See net-log.txt.",
@@ -1128,11 +1404,19 @@ namespace Net
         if (getenv ("NETT_HASH"))
             testHash = fopen (getenv ("NETT_HASH"), "w");
 #endif
+        LobbyStart ();                  // connection screen (no codes given)
         if (role == R_HOST)
             HostWait ();
         else
             JoinConnect ();
+        if (lobby)
+        {
+            SetStatus (false, "Connected. Starting ...");
+            DrawLobby ();
+        }
         PickDelay ();
+        LobbyEnd ();
+        IN_ClearKeysDown ();
 
         memset (localCmd, 0, sizeof (localCmd));
         memset (remoteCmd, 0, sizeof (remoteCmd));
@@ -1196,11 +1480,14 @@ namespace Net
     static void CheckHash (int slot)
     {
         if (myHashFrame[slot] >= 0 && myHashFrame[slot] == peerHashFrame[slot]
-            && myHash[slot] != peerHash[slot])
-            Fail ("Netplay: the two games went out of sync at frame %d "
-                "(%08x / %08x).\nPlease send net-log.txt from both PCs.",
+            && myHash[slot] != peerHash[slot] && myHashFrame[slot] > resyncFrame)
+        {
+            Log ("out of sync at frame %d (%08x / %08x): asking for a resync",
                 myHashFrame[slot], (unsigned) myHash[slot],
                 (unsigned) peerHash[slot]);
+            wantResync = true;
+            myHashFrame[slot] = -1;             // report it once
+        }
     }
 
     static void SendCmds (void)
@@ -1226,7 +1513,30 @@ namespace Net
         b.u32 ((uint32_t) lastHashFrame);
         b.u32 (lastHash);
         b.u32 ((uint32_t) resumedSeq);
+        b.u32 ((uint32_t) resyncDone);
         Send (b);
+    }
+
+    // host: up to 8 KB of the resync state from offset off
+    static void SendResyncData (int gen, uint32_t off)
+    {
+        if (role != R_HOST || gen != rsDataGen || !rsData)
+            return;
+        for (int k = 0; k < 8 && off < rsSize; k++)
+        {
+            const uint32_t len = rsSize - off < FILECHUNK ? rsSize - off : FILECHUNK;
+            Buf d;
+            Start (d, P_RSDATA);
+            d.u32 ((uint32_t) gen);
+            d.u32 (rsSize);
+            d.u32 (rsHash);
+            d.u32 (off);
+            d.u16 ((uint16_t) len);
+            memcpy (d.d + d.n, rsData + off, len);
+            d.n += len;
+            Send (d);
+            off += len;
+        }
     }
 
     static void Receive (void)
@@ -1258,6 +1568,45 @@ namespace Net
                     ps.set = true;
                     pendingSave = ps;
                 }
+                continue;
+            }
+            if (type == P_RSREQ)
+            {
+                const int gen = (int) r.u32 ();
+                const uint32_t off = r.u32 ();
+                if (!r.bad)
+                    SendResyncData (gen, off);
+                continue;
+            }
+            if (type == P_RSDATA)
+            {
+                const int gen = (int) r.u32 ();
+                const uint32_t size = r.u32 (), hash = r.u32 (), off = r.u32 ();
+                const uint32_t len = r.u16 ();
+                if (r.bad || role != R_JOIN || gen != rsRecvGen ||
+                    r.p + (int) len > n || size == 0 || size > 16 * 1024 * 1024)
+                    continue;
+                if (!rsRecv || rsRecvSize != size)
+                {
+                    free (rsRecv);
+                    rsRecv = (uint8_t *) malloc (size);
+                    rsRecvSize = size;
+                    rsHave = 0;
+                }
+                rsRecvHash = hash;
+                if (off == rsHave && off + len <= size)
+                {
+                    memcpy (rsRecv + off, pk + r.p, len);
+                    rsHave += len;
+                }
+                rsGotData = true;
+                continue;
+            }
+            if (type == P_RSDONE)
+            {
+                const int gen = (int) r.u32 ();
+                if (!r.bad && gen > remoteResyncDone)
+                    remoteResyncDone = gen;
                 continue;
             }
             if (type == P_PAUSE)
@@ -1306,7 +1655,7 @@ namespace Net
             }
             int hf = (int) r.u32 ();
             uint32_t h = r.u32 ();
-            if (!r.bad && hf >= 0)
+            if (!r.bad && hf >= 0 && hf > resyncFrame)
             {
                 int slot = (hf / HASH_EVERY) % HASHRING;
                 peerHashFrame[slot] = hf;
@@ -1316,6 +1665,9 @@ namespace Net
             int rs = (int) r.u32 ();
             if (!r.bad && rs > remoteResumedSeq)
                 remoteResumedSeq = rs;
+            int rd = (int) r.u32 ();
+            if (!r.bad && rd > remoteResyncDone)
+                remoteResyncDone = rd;
         }
     }
 
@@ -1405,6 +1757,11 @@ namespace Net
             mine.buttons |= 1u << bt_pause;
             Paused = false;
         }
+        if (wantResync)                 // both games stop at that frame
+        {
+            mine.buttons |= NETCMD_RESYNC;
+            wantResync = false;
+        }
 
         const int target = frame + delay;
         while (localTop < target)               // normally exactly one
@@ -1474,6 +1831,14 @@ namespace Net
                     pauseRequest |= 1 << (i * 2 + 1);
             }
             cmd.buttons &= ~((1u << bt_esc) | (1u << bt_pause));
+            if (cmd.buttons & NETCMD_RESYNC)
+            {
+                // a request that left before the last resync was done is
+                // for that one (both sides decide this the same way)
+                if (frame > resyncIgnoreUntil)
+                    resyncNow = true;
+                cmd.buttons &= ~NETCMD_RESYNC;
+            }
             NetCmd_Apply (cmd);
         }
         frame++;
@@ -1712,17 +2077,205 @@ namespace Net
         Log ("pause %d over", pauseSeq);
     }
 
+    //----------------------------------------------------------------------
+    // resync
+
+    // Both PCs, after the same frame: the host saves its game (plus the
+    // few things a save does not hold), the other PC fetches the file, and
+    // both load it. Then the game restarts the level from the loaded state
+    // (or goes on to the intermission, if the host had just finished it).
+    static void ResyncSession (void)
+    {
+        const int f = frame - 1;
+        resyncGen++;
+        const int gen = resyncGen;
+        Log ("resync %d after frame %d", gen, f);
+
+        // the same problem again and again: give up (same on both PCs)
+        for (int k = 3; k > 0; k--)
+            resyncHistory[k] = resyncHistory[k - 1];
+        resyncHistory[0] = f;
+        if (resyncHistory[3] > f - 70 * 60)
+            Fail ("Netplay: the two games keep going out of sync (4 times "
+                "in a minute).\nPlease send net-log.txt from both PCs.");
+
+        const int lastoffs = StopMusic ();
+        (void) lastoffs;
+        PauseMessage ("RESYNC\n\nThe two games went out of sync.\n"
+            "Copying the host's game ...");
+
+        static const char *path = "net-resync.sav";
+        const uint32_t start = SDL_GetTicks ();
+        if (role == R_HOST)
+        {
+            // title area of the save: our state that a save does not keep
+            char head[32];
+            memset (head, 0, sizeof (head));
+            head[0] = 'R';
+            head[1] = (char) playstate;
+#ifdef SPEAR
+            head[2] = spearflag ? 1 : 0;
+#endif
+            head[4] = (char) levelcompletedby;
+            FILE *file = fopen (path, "wb");
+            if (!file)
+                Fail ("Netplay: cannot write %s.", path);
+            fwrite (head, 32, 1, file);
+            SaveTheGame (file, 0, 0);
+            fclose (file);
+            file = fopen (path, "rb");
+            if (!file)
+                Fail ("Netplay: cannot read %s.", path);
+            fseek (file, 0, SEEK_END);
+            const long n = ftell (file);
+            fseek (file, 0, SEEK_SET);
+            free (rsData);
+            rsData = (uint8_t *) malloc (n > 0 ? n : 1);
+            rsSize = (uint32_t) fread (rsData, 1, n, file);
+            fclose (file);
+            rsHash = Fnv (2166136261u, rsData, rsSize);
+            rsDataGen = gen;
+            Log ("resync %d: sending %u bytes", gen, (unsigned) rsSize);
+            while (remoteResyncDone < gen)
+            {
+                Pump ();
+                Receive ();
+                if (SDL_GetTicks () - start > 60000)
+                    Fail ("Netplay: the other player did not get the game "
+                        "state (resync).");
+                SDL_Delay (2);
+            }
+        }
+        else
+        {
+            rsRecvGen = gen;
+            rsHave = 0;
+            rsRecvSize = 0;
+            uint32_t lastAsk = 0;
+            for (;;)
+            {
+                Pump ();
+                rsGotData = false;
+                Receive ();
+                if (rsRecvSize && rsHave >= rsRecvSize)
+                    break;
+                const uint32_t now = SDL_GetTicks ();
+                if (now - start > 60000)
+                    Fail ("Netplay: could not get the host's game state "
+                        "(resync).");
+                if (rsGotData || now - lastAsk > 40)
+                {
+                    Buf q;
+                    Start (q, P_RSREQ);
+                    q.u32 ((uint32_t) gen);
+                    q.u32 (rsHave);
+                    Send (q);
+                    lastAsk = now;
+                }
+                SDL_Delay (1);
+            }
+            if (Fnv (2166136261u, rsRecv, rsRecvSize) != rsRecvHash)
+                Fail ("Netplay: the host's game state arrived damaged.");
+            FILE *file = fopen (path, "wb");
+            if (!file || fwrite (rsRecv, 1, rsRecvSize, file) != rsRecvSize)
+                Fail ("Netplay: cannot write %s.", path);
+            fclose (file);
+            Log ("resync %d: got %u bytes", gen, (unsigned) rsRecvSize);
+        }
+
+        // both: load the same file
+        FILE *file = fopen (path, "rb");
+        if (!file)
+            Fail ("Netplay: cannot read %s.", path);
+        char head[32];
+        if (fread (head, 32, 1, file) != 1 || head[0] != 'R')
+            Fail ("Netplay: %s is damaged.", path);
+        loadedgame = true;
+        LoadTheGame (file, 0, 0);
+        fclose (file);
+
+        // what a save does not hold: the same values on both PCs
+        int c;
+        for (LWMP_REPEAT(c))
+        {
+            LastAttacker_mp = NULL;
+            facetimes_mp = 0;
+            facecount_mp = 0;
+            thrustspeed_mp = 0;
+        }
+        killerobj = NULL;
+        levelcompletedby = head[4];
+#ifdef SPEAR
+        spearflag = head[2] != 0;
+#endif
+        const exit_t hostState = (exit_t) head[1];
+        if (hostState == ex_completed || hostState == ex_secretlevel ||
+            hostState == ex_victorious || hostState == ex_died)
+        {
+            playstate = hostState;      // the host had just finished the
+            loadedgame = false;         // level (or died): go on from there
+        }
+        else
+            playstate = ex_abort;       // restart the level from the state
+
+        if (role == R_JOIN)
+        {
+            resyncDone = gen;
+            for (int k = 0; k < 3; k++)
+            {
+                Buf b;
+                Start (b, P_RSDONE);
+                b.u32 ((uint32_t) gen);
+                Send (b);
+            }
+        }
+        else
+            resyncDone = gen;
+
+        // hashes from before the resync mean nothing now
+        for (int k = 0; k < HASHRING; k++)
+            myHashFrame[k] = peerHashFrame[k] = -1;
+        lastHashFrame = -1;
+        resyncFrame = f;
+        resyncIgnoreUntil = f + delay + 1;
+        wantResync = false;
+        IN_ClearKeysDown ();
+        frameBase = SDL_GetTicks () - paceFrame * (1000.0 * FRAME_TICS / 70.0);
+        lastRecvMs = SDL_GetTicks ();
+        Log ("resync %d done (%u ms)", gen, (unsigned) (SDL_GetTicks () - start));
+    }
+
     // Once per simulated frame, at the end of the play loop step.
     void EndFrame (void)
     {
         const int f = frame - 1;            // the frame just simulated
 #ifdef NET_TEST
+        // tests: spoil this PC's game at one frame (the resync repairs it)
+        static const int desyncAt = getenv ("NETT_DESYNC") ?
+            atoi (getenv ("NETT_DESYNC")) : -1;
+        if (f == desyncAt)
+        {
+            Log ("test: spoiling the game state at frame %d", f);
+            int c;
+            for (LWMP_REPEAT(c))
+                gamestate.health_mp -= 7;
+            for (objtype *ob = objlist; ob; ob = ob->next)
+                if (ob->obclass != playerobj)
+                {
+                    ob->x += 3000;
+                    break;
+                }
+        }
+        static const int exitTestAt = getenv ("NETT_EXITTEST") ?
+            atoi (getenv ("NETT_EXITTEST")) : -1;
+        if (f == exitTestAt)
+            ::CoopExitTest ();
         if (testHash)
             fprintf (testHash, "%06d %08x\n", f, HashGame ());
         if (testFrames && frame >= testFrames)
         {
-            Log ("test done: %d frames, map %d, kills %d", frame,
-                gamestate.mapon, gamestate.killcount);
+            Log ("test done: %d frames, map %d, kills %d of %d", frame,
+                gamestate.mapon, gamestate.killcount, gamestate.killtotal);
             Shutdown ();
             exit (0);
         }
@@ -1750,6 +2303,12 @@ namespace Net
         }
         altEnterHeld = altEnter;
 
+        if (resyncNow)
+        {
+            resyncNow = false;
+            ResyncSession ();
+            return;                 // a pause request waits for next frame
+        }
         if (pauseRequest)
         {
             const int r = pauseRequest;

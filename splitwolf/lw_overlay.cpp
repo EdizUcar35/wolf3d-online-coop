@@ -128,9 +128,37 @@ namespace
             case '7': return "111001010010010";
             case '8': return "111101111101111";
             case '9': return "111101111001111";
+            case 'A': return "010101111101101";
+            case 'B': return "110101110101110";
+            case 'C': return "011100100100011";
+            case 'D': return "110101101101110";
+            case 'E': return "111100110100111";
+            case 'F': return "111100110100100";
+            case 'G': return "011100101101011";
+            case 'H': return "101101111101101";
+            case 'I': return "111010010010111";
+            case 'J': return "001001001101010";
+            case 'K': return "101101110101101";
+            case 'L': return "100100100100111";
+            case 'M': return "101111111101101";
+            case 'N': return "110101101101101";
+            case 'O': return "010101101101010";
             case 'P': return "111101111100100";
-            case '%': return "101001010100101";
+            case 'Q': return "010101101110011";
+            case 'R': return "110101110101101";
+            case 'S': return "011100010001110";
+            case 'T': return "111010010010010";
+            case 'U': return "101101101101111";
+            case 'V': return "101101101101010";
+            case 'W': return "101101111111101";
             case 'X': return "101101010101101";
+            case 'Y': return "101101010010010";
+            case 'Z': return "111001010100111";
+            case '%': return "101001010100101";
+            case '.': return "000000000000010";
+            case ':': return "000010000010000";
+            case '-': return "000000111000000";
+            case '!': return "010010010000010";
             default:  return "000000000000000";
         }
     }
@@ -212,8 +240,58 @@ void LW_OverlayKeys (void)
     heldH = downH;
 }
 
+// Short messages for one player (e.g. "WAIT FOR P2 AT THE EXIT"): set by
+// the game logic, shown for a few seconds in that player's view.
+namespace
+{
+    char noticeText[LWMP_MAX_PLAYERS][48];
+    uint32_t noticeUntil[LWMP_MAX_PLAYERS];
+}
+
+void LW_OverlayNotice (int player, const char *text)
+{
+    if (player < 0 || player >= LWMP_MAX_PLAYERS)
+        return;
+    snprintf (noticeText[player], sizeof (noticeText[player]), "%s", text);
+    noticeUntil[player] = SDL_GetTicks () + 2500;
+}
+
+static void DrawNotice (void)
+{
+    const int me = LWMP_GetInstance ();
+    if (me < 0 || me >= LWMP_MAX_PLAYERS || !noticeText[me][0] ||
+        (int32_t) (SDL_GetTicks () - noticeUntil[me]) > 0)
+        return;
+    if (!palReady)
+        InitPal ();
+    const int vx0 = vx (viewscreenx_mp), vy0 = vy (viewscreeny_mp);
+    const int vwid = vw (viewwidth_mp), vhei = vh (viewheight_mp);
+    const int scale = std::max (2, vhei / 90);
+    const int len = (int) strlen (noticeText[me]);
+    const int w = len * 4 * scale - scale, h = 5 * scale;
+    const int x = vx0 + (vwid - w) / 2, y = vy0 + vhei / 4;
+
+    VL_LockSurface (screenBuffer);
+    buf = (byte *) screenBuffer->pixels;
+    pitch = screenBuffer->pitch;
+    clipX0 = vx0; clipY0 = vy0;
+    clipX1 = vx0 + vwid; clipY1 = vy0 + vhei;
+    OvRect (x - 3 * scale, y - 3 * scale, w + 6 * scale, h + 6 * scale, pal.frame);
+    OvRect (x - 2 * scale, y - 2 * scale, w + 4 * scale, h + 4 * scale, pal.bg);
+    Text (x, y, noticeText[me], pal.yellow, scale);
+    VL_UnlockSurface (screenBuffer);
+}
+
+static void DrawMap (void);
+
 // Called once per player view after the 3D view and status bar are drawn.
 void LW_DrawOverlayMap (void)
+{
+    DrawMap ();
+    DrawNotice ();
+}
+
+static void DrawMap (void)
 {
     if (!lwOverlayMap || LWMP_NUM_PLAYERS < 2 || !player_mp)
         return;

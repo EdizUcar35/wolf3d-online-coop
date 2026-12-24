@@ -12,7 +12,7 @@ SDLLIB=$(python3 -c "import sdl2dll; print(sdl2dll.get_dllpath())")
 SRCS="fmopl id_ca id_in id_pm id_sd id_us_1 id_vh id_vl id_lwmp id_lwex signon
 wl_act1 wl_act2 wl_agent wl_atmos wl_cloudsky wl_debug wl_draw wl_floorceiling
 wl_game wl_inter wl_main wl_menu wl_parallax wl_play wl_state wl_text wl_shade
-wl_dir3dspr wl_autoplay wl_mutantremap wl_zombieremap lw_vec lw_misc lw_stream lw_nettest lw_net lw_netsock lw_overlay"
+wl_dir3dspr wl_autoplay wl_mutantremap wl_zombieremap lw_vec lw_misc lw_stream lw_nettest lw_net lw_netsock lw_overlay lw_coop"
 
 OBJ=$ROOT/build/obj-$OUT
 mkdir -p "$OBJ"

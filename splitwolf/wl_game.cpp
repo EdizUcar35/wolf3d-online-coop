@@ -356,6 +356,7 @@ static void ScanInfoPlane(void)
     int      c;
     int      used_pspawn[LWMP_MAX_PLAYERS];
 
+    Coop::Update ();                    // co-op rules for this many players
     CoopDifficulty::reset();
     Tank::reset();
     Mg42::reset();

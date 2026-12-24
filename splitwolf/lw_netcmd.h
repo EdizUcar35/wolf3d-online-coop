@@ -19,6 +19,9 @@
 #define LW_NETCMD_H
 
 #define NETCMD_BYTES        8
+// not a button: "the games went out of sync, resync after this frame"
+// (lw_net.cpp; either player can set it, both act on it at the same frame)
+#define NETCMD_RESYNC       (1u << 30)
 
 struct NetCmd
 {

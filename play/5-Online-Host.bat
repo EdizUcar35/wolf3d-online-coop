@@ -23,11 +23,12 @@ goto run
 set ARGS=--loadslot %SLOT%
 :run
 echo.
-echo Simdi CODE gorunecek: arkadasina gonder, onunkini buraya yapistir.
-echo Bu pencereyi kapatma. Oyunda: ESC menu (ikiniz de durur), Tab harita, Alt+Enter pencere/tam ekran, F10 cikis
+echo Oyun penceresinde kodun gorunur (panoya da kopyalanir): arkadasina gonder,
+echo onun kodunu oyun penceresine Ctrl+V ile yapistirip Enter'a bas.
+echo Oyunda: ESC menu (ikiniz de durur), Tab harita, Alt+Enter pencere/tam ekran, F10 cikis
 splitwolf-wolf3d.exe --host %ARGS%
 if errorlevel 1 (
   echo.
-  echo Oyun hata ile kapandi. net-log.txt ve net-code.txt dosyalarini Claude'a gonder.
+  echo Oyun hata ile kapandi. net-log.txt ve net-code.txt dosyalarini gonder.
   pause
 )

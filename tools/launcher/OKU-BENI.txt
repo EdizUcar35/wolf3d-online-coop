@@ -1,0 +1,62 @@
+﻿Wolfenstein 3D Co-op
+====================
+
+BAŞLATMA
+  Wolf3D-Coop.exe'yi çalıştır. Tek pencerede seç:
+  - Oyun: Wolfenstein 3D, Spear of Destiny, "Görev paketleri" (Return to
+    Danger, Ultimate Challenge), klasörde olan diğer oyunlar ve "Modlar".
+  - Nasıl oynanacak: bu bilgisayarda bölünmüş ekran (2-4 kişi), internette
+    host ya da internette katıl.
+  - Başlangıç: bölüm, harita, zorluk ya da kayıtlı oyun (host).
+  - Co-op kuralları (aşağıda).
+  "Başlat"a bas. Oyun kapanınca bu pencere geri gelir; seçimlerin saklanır.
+
+İNTERNETTE OYNAMAK
+  1. İkiniz de aynı oyunu seçin. Biri "oyunu ben açıyorum (host)", diğeri
+     "arkadaşımın oyununa katılıyorum" der ve Başlat'a basar.
+  2. Oyun penceresinde kendi kodun yazar (panoya da kopyalanır). Kodu
+     arkadaşına gönder (WhatsApp vs.).
+  3. Arkadaşının kodunu Ctrl+V ile yapıştır, Enter'a bas. Kod yanlışsa
+     düzeltip tekrar Enter'a basabilirsin.
+  4. Windows Güvenlik Duvarı sorarsa "İzin ver".
+  Bölümü, zorluğu ve kuralları host seçer.
+
+OYUN İÇİNDE
+  ESC         menü; ikinizin oyunu da durur, herkes kendi ayarını yapar
+  Pause       ikisini de durdurur
+  Tab         sağ üstteki harita (yeşil: sen, sarı: arkadaşın)
+  H           gizli itilebilir duvarları haritada göster
+  Alt+Enter   pencere / tam ekran
+  F10         çık
+  Kayıt: ESC > Save Game (iki bilgisayara da yazılır). Yüklemek için host
+  launcher'da "Başla" listesinden kaydı seçer.
+
+CO-OP KURALLARI (profil; host seçer)
+  Klasik   SplitWolf'un kendi ayarı: duran her düşmanın yanına oyuncu başı
+           bir kopya, bossların canı 2 kişide ×1.75.
+  Hafif    2 kişide: düşman canı ×1.25, boss ×2, düşen mermi ×1.25
+  Dengeli  2 kişide: düşman canı ×1.5, boss ×2.5, düşen mermi ×1.5,
+           duran düşmanların %30'una ikinci bir kopya (önerilen)
+  Zor      2 kişide: düşman canı ×2, boss ×3, düşen mermi ×2, %50 ikinci kopya
+  Silahlar yerde kalsın: makineli tüfek / chaingun alınınca kaybolmaz, her
+           oyuncu her birini bir kez alır.
+  Bölüm çıkışı: asansör şalteri, yaşayan herkes yakındayken çalışır.
+  Canlar takımın ortak sayacıdır (toplam 3); anahtarlar ortaktır.
+
+SENKRON
+  İki oyun bir şekilde farklılaşırsa ("desync") oyun kendini düzeltir:
+  ikiniz de 1-2 saniye "RESYNC" ekranı görürsünüz, host'un oyunu karşıya
+  kopyalanır ve bölüm o andan devam eder. Bir dakikada 4 kez olursa oyun
+  durur; o zaman iki bilgisayardaki net-log.txt dosyalarını gönder.
+
+MODLAR
+  mods klasörüne her mod için bir klasör aç, modun dosyalarını (GAMEMAPS,
+  MAPHEAD, VSWAP ... .WL6 ya da .SOD) içine koy. Launcher'da "Modlar"
+  altında çıkar. Eksik dosyalar (ses, grafik) ana oyundan kopyalanır.
+  Sadece veri değiştiren modlar çalışır; kendi .exe'si olan modlar değil.
+
+SORUN OLURSA
+  Launcher açılmazsa: oyun klasöründeki (games\...) Yedek-Online-Host.bat /
+  Yedek-Online-Join.bat internet oyununu eski yöntemle başlatır.
+  Hata mesajı ekranda ve launcher'ın altında görünür. Oyun klasöründeki
+  (games\...) net-log.txt, net-code.txt ve last-error.txt dosyalarını gönder.

@@ -1590,6 +1590,26 @@ namespace Net               // lw_net.cpp: two-player netplay (lockstep, UDP)
     void SavedGame (int slot, const char *title);   // menu saved a game
     const char *LoadPath (void);    // session starts from this save, or NULL
 }
+namespace Coop              // lw_coop.cpp: co-op balance rules
+{
+    enum { P_CLASSIC, P_LIGHT, P_BALANCED, P_HARD, NUM_PROFILES };
+    bool ParseArg (int argc, char **argv, int &i, bool &hasError);
+    void Update (void);             // at level start: numbers for N players
+    bool WeaponStay (void);
+    bool TeamExit (void);
+    void Get (uint8_t out[3]);      // netplay: host -> other player
+    void Set (const uint8_t in[3]);
+    const char *Describe (void);
+    const char *ProfileName (int p);
+    int  CopiesAt (int tilex, int tiley);
+    int  DroppedAmmo (int ammo);
+    bool ExitAllowed (int switchx, int switchy);
+}
+extern int coopEnemyHpPct, coopDropPct, coopCopiesPct;
+// static objects: "player p took this" (weapons stay in co-op)
+#define FL_STAT_TAKEN(p)    (0x01000000u << (p))
+void LW_OverlayNotice (int player, const char *text);   // lw_overlay.cpp
+
 void NetUseSaveSlots (void);        // wl_menu.cpp
 const char *NetSavePath (int slot);
 void NetWriteSave (int slot, const char *title);

@@ -1590,6 +1590,23 @@ void NewViewSize (int width)
 ==========================
 */
 
+// Errors also go to last-error.txt (the launcher shows it) and, on Windows,
+// to a message box: the launcher starts the game without a console window.
+static void ShowQuitError (const char *error)
+{
+    FILE *f = fopen ("last-error.txt", "w");
+    if (f)
+    {
+        fprintf (f, "%s\n", error);
+        fclose (f);
+    }
+#ifdef _WIN32
+    if (!strstr (error, "you left"))            // not when the player quit
+        SDL_ShowSimpleMessageBox (SDL_MESSAGEBOX_ERROR, "Wolfenstein 3D Co-op",
+            error, NULL);
+#endif
+}
+
 void Quit (const char *errorStr, ...)
 {
 #ifdef NOTYET
@@ -1615,6 +1632,7 @@ void Quit (const char *errorStr, ...)
             SetTextCursor(0,0);
 #endif
             puts(error);
+            ShowQuitError (error);
 #ifdef NOTYET
             SetTextCursor(0,2);
 #endif
@@ -1650,6 +1668,7 @@ void Quit (const char *errorStr, ...)
         SetTextCursor(9,3);
 #endif
         puts(error);
+        ShowQuitError (error);
 #ifdef NOTYET
         SetTextCursor(0,7);
 #endif
@@ -1941,6 +1960,8 @@ void CheckParameters(int argc, char *argv[])
     {
         char *arg = argv[i];
         if (Net::ParseArg (argc, argv, i, hasError))
+            ;
+        else if (Coop::ParseArg (argc, argv, i, hasError))
             ;
         else IFARG("--goobers")
             param_debugmode = true;

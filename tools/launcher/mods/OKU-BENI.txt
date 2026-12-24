@@ -1,0 +1,8 @@
+﻿Her mod için buraya bir klasör aç (örnek: mods\Benim Modum\) ve modun veri
+dosyalarını içine koy: GAMEMAPS, MAPHEAD, VSWAP ... (.WL6 ya da .SOD).
+Launcher'da "Modlar" altında görünür. Eksik dosyalar ana oyundan kopyalanır.
+Modun kayıtları ve ayarları kendi klasöründe durur.
+
+One folder per mod (e.g. mods\My Mod\) with the mod's data files
+(GAMEMAPS, MAPHEAD, VSWAP ... .WL6 or .SOD). It shows up under "Mods" in
+the launcher; missing files are copied from the base game.

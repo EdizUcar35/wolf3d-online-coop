@@ -995,7 +995,8 @@ void SpawnStand (enemy_t which, int tilex, int tiley, int dir)
     {
         newobj->obclass = (classtype)(guardobj + which);
     }
-    newobj->hitpoints = starthitpoints[gamestate.difficulty][which];
+    newobj->hitpoints = starthitpoints[gamestate.difficulty][which] *
+        coopEnemyHpPct / 100;           // co-op rules (lw_coop.cpp)
     BjMutantMode::scaleHp(newobj->hitpoints);
     ZombieMode::scaleHp(newobj->hitpoints);
     ZombieMode::scaleSpeed(newobj->speed);
@@ -1034,7 +1035,9 @@ namespace CoopDifficulty
 
         objtype *ob = newobj;
 
-        const int n = LWMP_NUM_PLAYERS - 1;
+        // copies per standing enemy: one per extra player in SplitWolf,
+        // now from the co-op rules (lw_coop.cpp)
+        const int n = Coop::CopiesAt (tilex, tiley);
 
         typedef std::vector<lwlib::Point2i> SpotVec;
 
@@ -1289,7 +1292,8 @@ void SpawnPatrol (enemy_t which, int tilex, int tiley, int dir)
         newobj->obclass = (classtype)(guardobj+which);
     }
     newobj->dir = (dirtype)(dir*2);
-    newobj->hitpoints = starthitpoints[gamestate.difficulty][which];
+    newobj->hitpoints = starthitpoints[gamestate.difficulty][which] *
+        coopEnemyHpPct / 100;           // co-op rules (lw_coop.cpp)
     BjMutantMode::scaleHp(newobj->hitpoints);
     ZombieMode::scaleHp(newobj->hitpoints);
     ZombieMode::scaleSpeed(newobj->speed);

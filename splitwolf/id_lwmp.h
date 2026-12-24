@@ -54,7 +54,10 @@ do { \
 #define LWMP_MIN(a, b) ((a) < (b) ? (a) : (b))
 #define LWMP_MAX(a, b) ((a) > (b) ? (a) : (b))
 
-#define LWMP_BOSSHPFACTOR (100 + (75 * (LWMP_NUM_PLAYERS - 1))) / 100
+// boss hit points: hp * coopBossHpPct / 100 (lw_coop.cpp; SplitWolf's own
+// rule was +75 % per extra player, the "classic" co-op profile)
+extern int coopBossHpPct;
+#define LWMP_BOSSHPFACTOR coopBossHpPct / 100
 
 #define anglefrac_mp LWMP_VAR(anglefrac)
 #define LastAttacker_mp LWMP_VAR(LastAttacker)
