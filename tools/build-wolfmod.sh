@@ -4,6 +4,7 @@
 #   tools/build-wolfmod.sh linux    native build for tests       -> build/wolfmod
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/tools/env.sh"
 SRC=$ROOT/tools/wolfmod
 OBJ=$ROOT/build/obj-wolfmod-${1:-win}
 mkdir -p "$OBJ"
@@ -13,8 +14,8 @@ if [ "${1:-}" = linux ]; then
     -o "$ROOT/build/wolfmod"
   echo "built $ROOT/build/wolfmod"
 else
-  python3 -m ziglang cc -target x86-windows-gnu -O2 -w -c "$SRC/third_party/miniz/miniz.c" -o "$OBJ/miniz.o"
-  python3 -m ziglang c++ -target x86-windows-gnu -O2 -std=c++17 -municode -Wall \
+  "$PY" -m ziglang cc -target x86-windows-gnu -O2 -w -c "$SRC/third_party/miniz/miniz.c" -o "$OBJ/miniz.o"
+  "$PY" -m ziglang c++ -target x86-windows-gnu -O2 -std=c++17 -municode -Wall \
     -I"$SRC" "$SRC/wolfmod.cpp" "$SRC/wolfdata.cpp" "$SRC/wolfcommon.cpp" "$OBJ/miniz.o" \
     -static -o "$ROOT/build/wolfmod.exe"
   echo "built $ROOT/build/wolfmod.exe"

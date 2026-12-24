@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
-# Cross-compile SplitWolf for 32-bit Windows with zig (pip install ziglang).
+# Compile SplitWolf for 32-bit Windows with zig (pip install ziglang), on Linux
+# or on Windows in Git Bash.
 # Usage: tools/build-win.sh VERSION_WOLF3D splitwolf-wolf3d
+#        tools/build-win.sh --test VERSION_WOLF3D w3d-test
+# --test adds the test hooks (as in build-linux-test.sh, for
+# tools/test/net-pair.sh): never give such an exe to players.
 set -euo pipefail
+DEFS=
+if [ "${1:-}" = --test ]; then
+  shift
+  DEFS="-DSW_TEST -DNET_TEST"
+  [ $# -ge 2 ] || set -- "${1:-VERSION_WELT}" welt-test
+fi
 VARIANT=${1:-VERSION_WOLF3D}
 OUT=${2:-splitwolf-wolf3d}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/tools/env.sh"
 SRC=$ROOT/splitwolf
 SDK=${SDK:-$HOME/.cache/splitwolf-sdk}
 SDL_V=2.30.11
@@ -15,7 +26,7 @@ if [ ! -d "$SDK/SDL2-$SDL_V" ]; then
   curl -sSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-devel-$SDL_V-mingw.tar.gz" | tar xz -C "$SDK"
   curl -sSL "https://github.com/libsdl-org/SDL_mixer/releases/download/release-$MIX_V/SDL2_mixer-devel-$MIX_V-mingw.tar.gz" | tar xz -C "$SDK"
 fi
-python3 -m ziglang version >/dev/null
+"$PY" -m ziglang version >/dev/null
 
 T=i686-w64-mingw32
 INC="-I$SDK/SDL2-$SDL_V/$T/include/SDL2 -I$SDK/SDL2_mixer-$MIX_V/$T/include/SDL2"
@@ -31,15 +42,15 @@ OBJ=$ROOT/build/obj-$OUT
 mkdir -p "$OBJ" "$ROOT/build"
 pids=()
 for f in $SRCS; do
-  ( python3 -m ziglang c++ -target x86-windows-gnu -std=gnu++14 -O2 -w \
-      -Wno-c++11-narrowing -D$VARIANT -DDATADIR='""' $INC \
+  ( "$PY" -m ziglang c++ -target x86-windows-gnu -std=gnu++14 -O2 -w \
+      -Wno-c++11-narrowing -D$VARIANT $DEFS -DDATADIR='""' $INC \
       -c "$SRC/$f.cpp" -o "$OBJ/$f.o" 2> "$OBJ/$f.err" || { echo "FAIL $f"; head -20 "$OBJ/$f.err"; exit 1; } ) &
   pids+=($!)
-  if [ ${#pids[@]} -ge 2 ]; then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
+  if [ ${#pids[@]} -ge "$JOBS" ]; then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
 done
 for p in "${pids[@]}"; do wait "$p"; done
 
-python3 -m ziglang c++ -target x86-windows-gnu -fuse-ld=lld "$OBJ"/*.o \
+"$PY" -m ziglang c++ -target x86-windows-gnu -fuse-ld=lld "$OBJ"/*.o \
   "$L/libSDL2main.a" "$L/libSDL2.dll.a" "$LM/libSDL2_mixer.dll.a" -lshell32 -lws2_32 \
   -o "$ROOT/build/$OUT.exe"
 cp "$SDK/SDL2-$SDL_V/$T/bin/SDL2.dll" "$SDK/SDL2_mixer-$MIX_V/$T/bin/SDL2_mixer.dll" "$ROOT/build/"

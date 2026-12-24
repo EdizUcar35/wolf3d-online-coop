@@ -6,3 +6,6 @@
 *.rc text eol=crlf
 # launcher texts keep CRLF (Notepad)
 tools/launcher/**/*.txt text eol=crlf
+# scripts keep LF, also on Windows (bash and Linux cannot run CRLF ones)
+*.sh text eol=lf
+*.py text eol=lf
