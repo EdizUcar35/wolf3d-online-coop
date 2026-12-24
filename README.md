@@ -13,7 +13,11 @@ the mission packs *Return to Danger* and *Ultimate Challenge*), based on
   [docs/NETPLAY.md](docs/NETPLAY.md).
 - **Launcher** – one window to pick the game (Wolfenstein 3D, Spear of
   Destiny, the mission packs, data-only mods), split screen / host / join,
-  level, difficulty and co-op balance rules.
+  level, difficulty and co-op balance rules, and a one-click "Continue".
+- **Mods and maps** – "Add a mod" takes a mod's zip, checks every part
+  against the base game and reports what works; "Add a map" puts single
+  maps into a "My maps" collection (`tools/wolfmod`). Guide for map makers:
+  `tools/launcher/HARITA-REHBERI.txt`.
 
 **This repository contains no game data.** You need your own copy of
 Wolfenstein 3D and/or Spear of Destiny (Steam or GOG versions work).
@@ -33,7 +37,9 @@ repository built on the same code:
 | Network input format, local-only view per PC | done |
 | UDP transport, host/join, join code without VPN | works (played over the internet) |
 | Co-op balance profiles (enemy/boss HP, dropped ammo, extra enemies), weapons stay, team exit | works |
-| Launcher (Windows) with game list, mission packs, mods folder | new |
+| Launcher (Windows) with game list, mission packs, mods folder, Continue | works |
+| Adaptive input delay during an online session | done |
+| Mod import with compatibility report, single-map collection | new |
 
 ## Quick start
 
@@ -45,7 +51,7 @@ repository built on the same code:
    Wolf3D-Coop\
      Wolf3D-Coop.exe             launcher (tools/build-launcher.sh)
      games\wolf3d\               game.ini (tools/launcher/games/wolf3d),
-                                 splitwolf-*.exe, SDL2.dll, SDL2_mixer.dll,
+                                 splitwolf-*.exe, wolfmod.exe, SDL2.dll, SDL2_mixer.dll,
                                  gamecontrollerdb.txt, lwmp\, *.WL6, *.SOD,
                                  *.SD2, *.SD3
      mods\<name>\                data-only mods (optional)
@@ -59,7 +65,8 @@ repository built on the same code:
 |---|---|
 | `splitwolf/` | SplitWolf source with the co-op and netplay changes |
 | `tools/` | Build scripts (Windows cross-compile, Linux test build, launcher) |
-| `tools/launcher/` | Launcher source, its `game.ini` and readme |
+| `tools/launcher/` | Launcher source, its `game.ini`, readme and map guide |
+| `tools/wolfmod/` | Mod and map import tool, data file readers/writers |
 | `play/` | Start scripts for Windows |
 | `docs/` | Install guide and netplay design |
 

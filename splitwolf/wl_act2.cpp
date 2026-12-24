@@ -1049,6 +1049,13 @@ namespace CoopDifficulty
 
         for (int i = 0; i < std::min(spawnCount, (int)spots.size()); i++)
         {
+            // keep room for shots and enemies that come later; the same
+            // map gives the same count on every PC, so netplay stays in sync
+            if (objcount >= MAXACTORS - 100)
+            {
+                spawnCount = 0;
+                break;
+            }
             const lwlib::Point2i tilepos = spots[i];
             if (placedSpots.find(tilepos) != placedSpots.end())
             {

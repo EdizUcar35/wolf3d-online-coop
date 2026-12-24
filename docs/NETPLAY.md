@@ -132,7 +132,8 @@ also with 10 % packet loss).
 
 ## In a session
 
-- 70 frames per second (one tic per frame), input delay 5 frames (~71 ms).
+- 70 frames per second (one tic per frame); the input delay follows the
+  connection (see below).
 - ESC / gamepad Start / Pause travel in the input like any button, so both
   games pause at the same frame. Whoever pressed it gets the menu (sound and
   control settings; new/load/save game, view size and end game are off);
@@ -201,9 +202,24 @@ also with 10 % packet loss).
 ## Input delay and mouse
 
 - Before the first frame the host pings the other PC ten times and picks
-  the input delay from the median round trip: (rtt/2 + 12 ms) rounded up to
-  frames, plus one, between 2 and 12 frames. `--netdelay N` on the host
-  overrides it.
+  the starting input delay from the median round trip: (rtt/2 + 12 ms)
+  rounded up to frames, plus one, between 2 and 12 frames.
+- During the session each PC adjusts its own delay (protocol 5). A side
+  that captures its input N frames ahead simply repeats or drops one input
+  when N changes, so the two sides need not agree on a number. Each PC
+  keeps a smoothed round trip (from the acks of its inputs, mean and
+  deviation) and counts how often it had to wait for the other side; that
+  count travels in every input packet. Once a second: the delay goes up by
+  one frame when the other side waited three or more times in the last
+  second (then that delay is the floor for a minute) or when the round trip
+  asks for more; it goes down by one only after ten quiet seconds, when the
+  round trip plus a 12 ms margin still fits and the floor allows it.
+  Every change is written to `net-log.txt` with the reason. The resync
+  ignore window uses the largest delay (12 frames).
+- `--netdelay N` on the host fixes the delay and turns the adjustment off.
+  Test builds: `NETT_LAG=<ms>` and `NETT_JITTER=<ms>` hold back outgoing
+  packets (60 ms + 20 ms jitter: 2 -> 8 frames in a few seconds, then no
+  waits; 10 % loss: 2 -> 3).
 - Mouse look uses SDL's relative mouse mode (raw movement) instead of
   reading the pointer and warping it back to the middle of the window; the
   "middle" was wrong whenever the window was not the size of the game

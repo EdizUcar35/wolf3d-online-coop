@@ -275,4 +275,49 @@ namespace Coop
 #endif
 #ifdef NET_TEST
 void CoopExitTest (void) { Coop::ExitTest (); }
+
+// NETT_WEAPONTEST: a staying chain gun; player 1 takes it, cannot take it
+// again, dies (loses it) and takes it again; player 2 takes it too.
+void CoopWeaponTest (void)
+{
+    int c;
+    statobj_t *gun = NULL;
+    for (LWMP_REPEAT(c))
+        if (LWMP_GetInstance () == 0)
+        {
+            PlaceItemType (bo_chaingun, player_mp->tilex, player_mp->tiley);
+            for (statobj_t *s = &statobjlist[0]; s != laststatobj; s++)
+                if (s->shapenum != -1 && s->itemnumber == bo_chaingun &&
+                    s->tilex == player_mp->tilex && s->tiley == player_mp->tiley)
+                    gun = s;
+        }
+    if (!gun)
+    {
+        fprintf (stderr, "weapon test: no gun\n");
+        return;
+    }
+    int steps[5];
+    for (LWMP_REPEAT(c))
+        if (LWMP_GetInstance () == 0)
+        {
+            GetBonus (gun);
+            steps[0] = gamestate.bestweapon_mp == wp_chaingun;
+            const int ammo = gamestate.ammo_mp;
+            GetBonus (gun);
+            steps[1] = gamestate.ammo_mp == ammo;       // not taken twice
+            gamestate.bestweapon_mp = gamestate.weapon_mp =
+                gamestate.chosenweapon_mp = wp_pistol;  // "died"
+            GetBonus (gun);
+            steps[2] = gamestate.bestweapon_mp == wp_chaingun;
+        }
+    for (LWMP_REPEAT(c))
+        if (LWMP_GetInstance () == 1)
+        {
+            GetBonus (gun);
+            steps[3] = gamestate.bestweapon_mp == wp_chaingun;
+        }
+    steps[4] = gun->shapenum != -1;                     // still on the floor
+    fprintf (stderr, "weapon test: take %d, not twice %d, again after death %d, "
+        "player 2 %d, stays %d\n", steps[0], steps[1], steps[2], steps[3], steps[4]);
+}
 #endif

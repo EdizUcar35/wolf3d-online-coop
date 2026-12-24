@@ -1,0 +1,129 @@
+﻿HARİTA VE MOD REHBERİ  (English below)
+=====================================
+
+Bu sürüm Wolfenstein 3D ve Spear of Destiny haritalarını ve veri modlarını
+açar. İki düğme işini görür:
+
+  Harita ekle…  Tek harita (ya da birkaç harita). "Haritalarım" koleksiyonuna
+                girer: Modlar > Haritalarım. Haritayı bitirince oyun ana
+                oyunun sıradaki haritasıyla devam eder.
+  Mod ekle…     Bir modun zip'i ya da klasöründeki bir veri dosyası. Modlar
+                altında kendi adıyla çıkar. Launcher her parçayı kontrol eder
+                ve bir rapor gösterir (modun klasöründe UYUMLULUK.txt).
+
+Harita yapmak
+-------------
+Bir editörle harita çiz, GAMEMAPS ve MAPHEAD dosyası olarak kaydet (.WL6
+ya da .SOD), sonra launcher'da "Harita ekle…" ile o GAMEMAPS dosyasını seç.
+Yaygın editörler: WDC, ChaosEdit, HWE, FloEdit, MapEdit. Launcher'ın kendi
+editörü hazırlanıyor.
+
+Kurallar:
+  - Harita 64x64 olmalı (bu motor başka boyut açmaz).
+  - En az bir oyuncu başlangıcı (19-22: kuzey/doğu/güney/batı bakan).
+  - Çıkış: asansör düğmesi duvarı (21). Gizli çıkış: düğmenin önündeki
+    zemine 107 kodu.
+  - Kapılar 90-101 (92/93 altın anahtar, 94/95 gümüş anahtar, 100/101
+    asansör kapısı). İtilebilir duvar: nesne 98.
+  - Tek harita eklerken harita "normal" bir bölüme konur (boss ya da gizli
+    bölüm yerine değil): oralarda bölüm sonu farklı çalışır.
+
+Co-op için ipuçları (2-4 oyuncu):
+  - Tek başlangıç yeter: diğer oyuncular başlangıcın yanındaki boş karelerde
+    doğar. Başlangıcın etrafında en az 3 boş zemin karesi bırak.
+  - Fazla oyuncuyla her düşmanın yanına bir kopya daha konur (co-op profiline
+    göre). Düşmanları tek karelik dolaplara sıkıştırma, yanlarında boş yer
+    olsun.
+  - Takım çıkışı açıkken herkes (yaşayanlar) düğmeye 5 kare yakın olmalı:
+    çıkış odasını 4 kişilik yap.
+  - Anahtarlar ortak: biri alınca herkeste olur.
+  - Silahlar yerde kalır: her oyuncu her makineli/chaingun'u bir kez alır.
+    Tek silah koyman yeter.
+  - Canlar bitince bölüm herkes için baştan başlar.
+  - Test: launcher'da "Bu bilgisayarda", Oyuncu 4, Modlar > Haritalarım.
+
+Mod yapanlar / mod indirenler için
+----------------------------------
+Bizim motor modun EXE'sini çalıştırmaz, veri dosyalarını kullanır:
+  Tam uyumlu      Yalnız veri değişmiş: haritalar, duvarlar, sesler,
+                  spritelar (aynı sayıda), müzik ve menü grafikleri (aynı
+                  parça sayısıyla).
+  Kısmen uyumlu   Grafik/müzik parça sayısı farklı (o parça orijinal kalır),
+                  spritelar araya eklenmiş ya da mod kendi EXE'siyle geliyor
+                  (yeni düşman, silah, özellik bizim sürümde yok).
+  Desteklenmiyor  ECWolf/GZDoom modları (pk3, wad), başka oyunlar (Blake
+                  Stone, Noah's Ark ...), 64x64 olmayan haritalar.
+Eksik veri dosyaları oyun açılırken ana oyundan kopyalanır. Modun EXE'si ve
+orijinal dosyaları modun "orijinal" klasöründe saklanır.
+
+mod.ini (modun klasöründe, isteğe bağlı):
+  [mod]
+  name=Modun adı        ; launcher'da görünen ad
+  base=Wolfenstein 3D   ; ya da Spear of Destiny
+
+Mod ekle aracı silme yapmaz: her mod yeni bir klasöre gider. İstemediğin bir
+modu mods klasöründen kendin taşıyabilirsin.
+
+
+MAP AND MOD GUIDE
+=================
+
+This version loads Wolfenstein 3D and Spear of Destiny maps and data mods.
+Two buttons do the work:
+
+  Add a map…  One map (or a few). It goes into the "My maps" collection:
+              Mods > My maps. After your map the game goes on with the base
+              game's next map.
+  Add a mod…  A mod's zip, or a data file in its folder. It shows up under
+              Mods with its own name. The launcher checks every part and
+              shows a report (UYUMLULUK.txt in the mod's folder).
+
+Making a map
+------------
+Draw it in an editor, save it as GAMEMAPS and MAPHEAD (.WL6 or .SOD), then
+pick that GAMEMAPS file with "Add a map…". Common editors: WDC, ChaosEdit,
+HWE, FloEdit, MapEdit. The launcher's own editor is on the way.
+
+Rules:
+  - The map must be 64x64 (the engine loads no other size).
+  - At least one player start (19-22: facing north/east/south/west).
+  - Exit: the elevator switch wall (21). Secret exit: floor code 107 in front
+    of the switch.
+  - Doors 90-101 (92/93 gold key, 94/95 silver key, 100/101 elevator door).
+    Push wall: object 98.
+  - A single map goes into a normal level slot (not a boss or secret level):
+    the end of those works differently.
+
+Co-op tips (2-4 players):
+  - One start is enough: the others start on free squares next to it. Leave
+    at least 3 free floor squares around the start.
+  - With more players every enemy gets a copy next to it (by the co-op
+    profile). Don't squeeze enemies into one-square closets.
+  - With team exit on, everyone alive has to be within 5 squares of the
+    switch: make the exit room big enough for 4.
+  - Keys are shared: when one player takes a key, everybody has it.
+  - Weapons stay: every player takes each machine gun/chain gun once. One
+    weapon on the floor is enough.
+  - When the lives are gone the level restarts for everybody.
+  - Test: "On this computer", Players 4, Mods > My maps.
+
+For mod makers and players
+--------------------------
+Our engine does not run a mod's EXE; it uses the data files:
+  Fully compatible   Only data changed: maps, walls, sounds, sprites (same
+                     count), music and menu graphics (same chunk count).
+  Partly compatible  Graphics/music with another chunk count (that part stays
+                     original), inserted sprites, or the mod has its own EXE
+                     (new enemies, weapons, features are not in our version).
+  Not supported      ECWolf/GZDoom mods (pk3, wad), other games (Blake Stone,
+                     Noah's Ark ...), maps that are not 64x64.
+Missing data files are copied from the base game when the game starts. The
+mod's EXE and original files are kept in the mod's "orijinal" folder.
+
+mod.ini (in the mod's folder, optional):
+  [mod]
+  name=The mod's name   ; shown in the launcher
+  base=Wolfenstein 3D   ; or Spear of Destiny
+
+Adding a mod never deletes anything: every mod goes into a new folder. You
+can move a mod you don't want out of the mods folder yourself.

@@ -1771,6 +1771,23 @@ static void DemoLoop(void)
         }
     }
 
+    // split screen: --loadslot N starts from save N (the launcher's
+    // "continue"); afterwards the game goes on to its menu as usual
+    if (!Net::Enabled () && Net::LocalLoadSlot () >= 0)
+    {
+        const char *path = NetSavePath (Net::LocalLoadSlot ());
+        FILE *file = fopen (path, "rb");
+        if (!file)
+            Quit ("Cannot open the save %s", path);
+        fseek (file, 32, SEEK_SET);
+        param_nowait = true;
+        EnableEndGameMenuItem ();
+        loadedgame = true;
+        LoadTheGame (file, 0, 0);
+        fclose (file);
+        GameLoop ();
+    }
+    else
     //
     // check for launch from ted
     //

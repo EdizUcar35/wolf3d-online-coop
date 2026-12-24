@@ -1,8 +1,11 @@
-﻿Her mod için buraya bir klasör aç (örnek: mods\Benim Modum\) ve modun veri
-dosyalarını içine koy: GAMEMAPS, MAPHEAD, VSWAP ... (.WL6 ya da .SOD).
-Launcher'da "Modlar" altında görünür. Eksik dosyalar ana oyundan kopyalanır.
-Modun kayıtları ve ayarları kendi klasöründe durur.
+﻿Her mod için bir klasör: modun veri dosyaları (GAMEMAPS, MAPHEAD, VSWAP ...
+.WL6 ya da .SOD) içinde. En kolayı launcher'daki "Mod ekle…" düğmesi: zip'i
+seçersin, klasörü o açar ve uyumluluğu kontrol eder. Tek haritalar "Harita
+ekle…" ile Haritalarim-... klasörüne girer. Eksik dosyalar ana oyundan
+kopyalanır. Modun kayıtları ve ayarları kendi klasöründe durur.
 
-One folder per mod (e.g. mods\My Mod\) with the mod's data files
-(GAMEMAPS, MAPHEAD, VSWAP ... .WL6 or .SOD). It shows up under "Mods" in
-the launcher; missing files are copied from the base game.
+One folder per mod with the mod's data files (GAMEMAPS, MAPHEAD, VSWAP ...
+.WL6 or .SOD). Easiest: the launcher's "Add a mod…" button picks the zip,
+makes the folder and checks compatibility. Single maps go into the
+Haritalarim-... folder with "Add a map…". Missing files are copied from the
+base game. A mod's saves and settings stay in its own folder.

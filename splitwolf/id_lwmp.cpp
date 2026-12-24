@@ -3260,11 +3260,15 @@ void LWMP_ThreeDRefresh(void)
         // co-op overlay map (lw_overlay.cpp), each player's own corner
         extern void LW_OverlayKeys (void);
         extern void LW_DrawOverlayMap (void);
+        extern void LW_DrawTeamMap (bool active);
         LW_OverlayKeys ();
         for (LWMP_REPEAT(c))
         {
             LW_DrawOverlayMap ();
         }
+        // 3 players in 2x2: the empty quarter shows the team's map
+        LW_DrawTeamMap (lwmp.layout == LWMP_LAYOUT_2x2 && LWMP_NUM_PLAYERS == 3 &&
+            lwNetView < 0);
     }
 
 #ifndef REMDEBUG
@@ -3427,7 +3431,8 @@ int LWMP_StatusLines(void)
     case LWMP_LAYOUT_1x3:
         break;
     case LWMP_LAYOUT_2x2:
-        sl /= 2;
+        // each quarter is a whole 320x200 screen: the normal status bar
+        // fits (halving it cut off its upper half)
         break;
     case LWMP_LAYOUT_4x1:
         sl /= 4;
@@ -3845,11 +3850,12 @@ void LWMP_CheckMinimapKeys(void)
     fixed zoominc;
     LWMP_MinimapState_t *ms = &lwmp.minimap.state;
 
-    if (buttonstate_mp[bt_minimap] && !buttonheld_mp[bt_minimap] && 
-        LWMP_NUM_PLAYERS == 2)
+    // the "minimap" button cycles this player's co-op map size (small,
+    // large, off; lw_overlay.cpp) instead of SplitWolf's own minimap strip
+    if (buttonstate_mp[bt_minimap] && !buttonheld_mp[bt_minimap])
     {
-        ms->minimap_expand_mp = !ms->minimap_expand_mp;
-        NewViewSize(viewsize);
+        extern void LW_OverlayCycle (int player);
+        LW_OverlayCycle (LWMP_GetInstance ());
     }
 
     if (LWMP_IsFirst())

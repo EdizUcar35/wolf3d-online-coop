@@ -21,6 +21,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#include <algorithm>
 
 #include "lw_netsock.h"
 #include "wl_def.h"
@@ -35,12 +36,13 @@ extern int param_tedlevel;
 extern GameMode::e param_defaultgamemode;
 #ifdef NET_TEST
 void CoopExitTest (void);       // lw_coop.cpp
+void CoopWeaponTest (void);
 #endif
 
 namespace Net
 {
     // 70 frames per second: one Wolf3D tic per frame, like the original game
-    enum { PROTOCOL = 4, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
+    enum { PROTOCOL = 5, DEFAULT_PORT = 41500, RING = 512, MAXSEND = 64,
            HASH_EVERY = 35, HASHRING = 64, FRAME_TICS = 1 };
     enum PacketType { P_HELLO = 1, P_WELCOME, P_GO, P_CMD, P_PING, P_BYE,
                       P_PAUSE, P_SAVE, P_FILEREQ, P_FILEDATA,
@@ -71,6 +73,19 @@ namespace Net
     static bool wantFullscreen = false;
     static int delay = 5;           // input delay in frames (70 Hz: ~71 ms)
     static bool delayGiven = false; // --netdelay: no automatic choice
+    enum { MINDELAY = 2, MAXDELAY = 12 };
+
+    // adaptive delay: each PC sets the delay of its own inputs. It does not
+    // have to match the other side: every input says which frame it is for,
+    // so a larger delay just repeats one input and a smaller one drops one
+    // (see Exchange). Raised when the other side keeps waiting for our
+    // inputs or the round trip grows, lowered slowly when all is quiet.
+    static double rttAvg = 0, rttDev = 0;
+    static bool rttKnown = false;
+    static uint16_t stallTotal = 0;         // our short waits (sent along)
+    static uint16_t remoteStallTotal = 0, lastRemoteStalls = 0;
+    static int lastAdapt = 0, lastDelayChange = -100000, quietSeconds = 0;
+    static int stallFloor = 0, stallFloorAt = -100000;  // a delay that was too small
 
     static NetAddr peer;
     static bool connected = false;
@@ -851,7 +866,7 @@ namespace Net
                 delayGiven = true;
             }
             if (delay < 1) delay = 1;
-            if (delay > 20) delay = 20;
+            if (delay > MAXDELAY) delay = MAXDELAY;
             return true;
         }
         return false;
@@ -1318,6 +1333,8 @@ namespace Net
                             uint32_t t = rtts[i]; rtts[i] = rtts[j]; rtts[j] = t;
                         }
                 rtt = (int) rtts[got / 2];
+                rttAvg = rtt;
+                rttKnown = true;
             }
             if (!delayGiven)
             {
@@ -1490,6 +1507,37 @@ namespace Net
         }
     }
 
+#ifdef NET_TEST
+    // tests: NETT_LAG=ms holds our input packets back that long (one way),
+    // NETT_JITTER=ms adds up to that much at random
+    struct LagPacket { uint32_t at; Buf b; };
+    static LagPacket lagQueue[256];
+    static int lagHead = 0, lagTail = 0;
+    static void FlushLag (void)
+    {
+        const uint32_t now = SDL_GetTicks ();
+        while (lagHead != lagTail && (int32_t) (now - lagQueue[lagHead].at) >= 0)
+        {
+            Send (lagQueue[lagHead].b);
+            lagHead = (lagHead + 1) % 256;
+        }
+    }
+    static bool LagSend (const Buf &b)
+    {
+        static const int lag = getenv ("NETT_LAG") ? atoi (getenv ("NETT_LAG")) : 0;
+        static const int jitter = getenv ("NETT_JITTER") ? atoi (getenv ("NETT_JITTER")) : 0;
+        if (!lag && !jitter)
+            return false;
+        if ((lagTail + 1) % 256 == lagHead)
+            return true;                        // full: drop (like loss)
+        lagQueue[lagTail].at = SDL_GetTicks () + lag + (jitter ? rand () % (jitter + 1) : 0);
+        lagQueue[lagTail].b = b;
+        lagTail = (lagTail + 1) % 256;
+        FlushLag ();
+        return true;
+    }
+#endif
+
     static void SendCmds (void)
     {
         Buf b;
@@ -1514,6 +1562,11 @@ namespace Net
         b.u32 (lastHash);
         b.u32 ((uint32_t) resumedSeq);
         b.u32 ((uint32_t) resyncDone);
+        b.u16 (stallTotal);
+#ifdef NET_TEST
+        if (LagSend (b))
+            return;
+#endif
         Send (b);
     }
 
@@ -1541,6 +1594,9 @@ namespace Net
 
     static void Receive (void)
     {
+#ifdef NET_TEST
+        FlushLag ();
+#endif
         uint8_t pk[1500];
         NetAddr from;
         int n;
@@ -1638,6 +1694,17 @@ namespace Net
                     statRttN++;
                     if (rtt > statRttMax)
                         statRttMax = rtt;
+                    if (rtt < 1000)             // not a pause or a level end
+                    {
+                        if (!rttKnown)
+                        {
+                            rttAvg = rtt;
+                            rttKnown = true;
+                        }
+                        const double d = rtt - rttAvg;
+                        rttAvg += d * 0.1;
+                        rttDev += ((d < 0 ? -d : d) - rttDev) * 0.1;
+                    }
                 }
                 peerAck = ack;
             }
@@ -1668,6 +1735,9 @@ namespace Net
             int rd = (int) r.u32 ();
             if (!r.bad && rd > remoteResyncDone)
                 remoteResyncDone = rd;
+            const uint16_t st = r.u16 ();
+            if (!r.bad)
+                remoteStallTotal = st;
         }
     }
 
@@ -1724,6 +1794,59 @@ namespace Net
     // After PollControls has read all local devices into every player slot:
     // merge them into this machine's command, exchange, and replace every
     // player's controls with the commands for this frame.
+    // once a second: our input delay from the round trip and from how
+    // often the other side had to wait for our inputs
+    static void AdaptDelay (void)
+    {
+        if (delayGiven || frame - lastAdapt < 70)
+            return;
+        lastAdapt = frame;
+        const int peerStalls = (uint16_t) (remoteStallTotal - lastRemoteStalls);
+        lastRemoteStalls = remoteStallTotal;
+        quietSeconds = peerStalls == 0 ? quietSeconds + 1 : 0;
+        if (!rttKnown)
+            return;
+        // half the round trip (our input's way there) plus its jitter
+        const double frameMs = 1000.0 * FRAME_TICS / 70.0;
+        int want = (int) ((rttAvg / 2.0 + rttDev + 5.0) / frameMs + 0.999);
+        if (want < MINDELAY) want = MINDELAY;
+        if (want > MAXDELAY) want = MAXDELAY;
+        // a delay at which the other side kept waiting is not tried again
+        // for a minute
+        const int floor = frame - stallFloorAt < 70 * 60 ? stallFloor : MINDELAY;
+        const char *why = NULL;
+        int next = delay;
+        if (delay < MAXDELAY && frame - lastDelayChange >= 140 && peerStalls >= 3)
+        {
+            next = delay + 1;
+            why = "the other side waited";
+            stallFloor = next;
+            stallFloorAt = frame;
+        }
+        else if (delay < MAXDELAY && frame - lastDelayChange >= 140 && want > delay)
+        {
+            next = delay + 1;
+            why = "round trip grew";
+        }
+        // lower only with room to spare (12 ms), so it does not swing
+        // between two values
+        else if (delay > std::max ((int) ((rttAvg / 2.0 + rttDev + 17.0) / frameMs + 0.999),
+            floor) && delay > MINDELAY && quietSeconds >= 10 &&
+            frame - lastDelayChange >= 700)
+        {
+            next = delay - 1;
+            why = "quiet";
+        }
+        if (why)
+        {
+            Log ("delay %d -> %d frames (%s; rtt %.0f ms +- %.0f, other side "
+                "waited %d times in the last second)", delay, next, why,
+                rttAvg, rttDev, peerStalls);
+            delay = next;
+            lastDelayChange = frame;
+        }
+    }
+
     void Exchange (void)
     {
         int c;
@@ -1803,6 +1926,9 @@ namespace Net
         statWait += waited;
         if (waited > 8)
             statStalls++;
+        if (waited > 8 && waited < 300)     // longer: a menu or a level end
+            stallTotal++;
+        AdaptDelay ();
         if (waited > statMaxWait)
             statMaxWait = waited;
         if (++statFrames >= 700)
@@ -1922,6 +2048,12 @@ namespace Net
     const char *LoadPath (void)
     {
         return haveLoad ? loadPath : NULL;
+    }
+
+    // --loadslot N without netplay (split screen): the save to start from
+    int LocalLoadSlot (void)
+    {
+        return role == R_NONE ? loadSlot : -1;
     }
 
     // Our menu saved a game: the other PC writes the same save (both
@@ -2237,7 +2369,9 @@ namespace Net
             myHashFrame[k] = peerHashFrame[k] = -1;
         lastHashFrame = -1;
         resyncFrame = f;
-        resyncIgnoreUntil = f + delay + 1;
+        // a request sent before this resync was done lands at most the
+        // largest input delay later (each side has its own delay now)
+        resyncIgnoreUntil = f + MAXDELAY + 1;
         wantResync = false;
         IN_ClearKeysDown ();
         frameBase = SDL_GetTicks () - paceFrame * (1000.0 * FRAME_TICS / 70.0);
@@ -2270,6 +2404,10 @@ namespace Net
             atoi (getenv ("NETT_EXITTEST")) : -1;
         if (f == exitTestAt)
             ::CoopExitTest ();
+        static const int weaponTestAt = getenv ("NETT_WEAPONTEST") ?
+            atoi (getenv ("NETT_WEAPONTEST")) : -1;
+        if (f == weaponTestAt)
+            ::CoopWeaponTest ();
         if (testHash)
             fprintf (testHash, "%06d %08x\n", f, HashGame ());
         if (testFrames && frame >= testFrames)

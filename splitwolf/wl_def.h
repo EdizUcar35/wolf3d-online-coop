@@ -107,7 +107,8 @@ void Quit(const char *errorStr, ...);
 #define MAXTICS 10
 #define DEMOTICS        4
 
-#define MAXACTORS       250         // max number of nazis, etc / map
+#define MAXACTORS       1000        // max number of nazis, etc / map (co-op copies:
+                                    // 4 players can need 700 on big levels)
 #define MAXSTATS        1500         // max number of lamps, bonus, etc
 #define MAXDOORS        64          // max number of sliding doors
 #define MAXWALLTILES    64          // max number of wall tiles
@@ -1398,6 +1399,7 @@ extern  int         LWMP_DECL(controlx),LWMP_DECL(controly);
                     // range from -100 to 100
 extern  boolean     LWMP_DECL(buttonstate)[NUMBUTTONS];
 extern  objtype     objlist[MAXACTORS];
+extern  int         objcount;
 extern  boolean     LWMP_DECL(buttonheld)[NUMBUTTONS];
 extern  exit_t      playstate;
 extern  int         levelcompletedby;
@@ -1588,7 +1590,8 @@ namespace Net               // lw_net.cpp: two-player netplay (lockstep, UDP)
     void EndFrame (void);
     void RestrictMenu (void);   // menu items that must stay off in netplay
     void SavedGame (int slot, const char *title);   // menu saved a game
-    const char *LoadPath (void);    // session starts from this save, or NULL
+    const char *LoadPath (void);
+    int LocalLoadSlot (void);       // --loadslot without netplay, or -1    // session starts from this save, or NULL
 }
 namespace Coop              // lw_coop.cpp: co-op balance rules
 {

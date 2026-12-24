@@ -1,17 +1,20 @@
 /*
  * Wolf3D-Coop launcher (Windows).
  *
- * One window to start everything: pick the game (Wolfenstein 3D, Spear of
- * Destiny, its mission packs, other games and data-only mods), how to play
- * (split screen on this PC, online host, online join), where to start and
- * the co-op rules, then Play. It starts the right SplitWolf .exe with the
- * right options in the right folder.
+ * One window to start everything. At the top, "continue" starts the last
+ * game again (from its newest save). Below: how to play (this PC, online
+ * host, join a friend), the game (Wolfenstein 3D, Spear of Destiny, the
+ * mission packs, other game folders, mods), where to start and the
+ * difficulty. Everything else (map, co-op rules, full screen, language)
+ * sits under "more settings". Buttons for adding mods and maps and for the
+ * map editor appear when those tools are in the game folder.
  *
  * Folder layout next to the launcher:
  *   games\<folder>\game.ini   which games that folder holds (see below)
  *   games\<folder>\...        the .exe files, SDL2 DLLs, lwmp\ and the data
  *   mods\<name>\              a data-only mod: its VSWAP/GAMEMAPS/... files
- *                             (missing files are copied from the base game)
+ *                             (missing files are copied from the base game),
+ *                             mod.ini (optional): name=...
  *
  * game.ini: one section per game, for example
  *   [Spear of Destiny]
@@ -26,6 +29,10 @@
  *   order=2                   position in the list
  *   modbase=1                 mods with this data extension use this game
  *
+ * Tools (optional, in a game folder with modbase=1): wolfmod.exe (adds a
+ * mod from a zip or data file, or single maps to the "My maps" collection,
+ * and prints a report) and splitwolf-editor.exe (the map editor).
+ *
  * Build: tools/build-launcher.sh (zig, no other libraries).
  */
 
@@ -38,6 +45,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +53,7 @@
 #include <wchar.h>
 
 #define APPNAME L"Wolfenstein 3D Co-op"
-#define MAXENTRY 48
+#define MAXENTRY 64
 #define WM_APP_GAMEEXIT (WM_APP + 1)
 
 /* ------------------------------------------------------------------------ */
@@ -53,59 +61,76 @@
 
 enum
 {
-    S_GAME, S_MISSION, S_MOD, S_MISSIONGROUP, S_MODGROUP, S_HOW, S_SPLIT,
-    S_PLAYERS, S_HOST, S_JOIN, S_START, S_STARTFROM, S_NEWGAME, S_MENU,
-    S_SAVE, S_EPISODE, S_MAP, S_DIFF, S_RULES, S_PROFILE, S_SUMMARY,
-    S_WEAPONSTAY, S_TEAMEXIT, S_FULLSCREEN, S_PLAY, S_CLOSE, S_HOSTDECIDES,
-    S_HELPSPLIT, S_HELPHOST, S_HELPJOIN, S_NOGAMES, S_LASTERROR, S_NOSTART,
-    S_SECRET, S_COPYFAIL, S_GAMEEND, S_COUNT
+    S_CONTINUE, S_AGAIN, S_BTNSPLIT, S_BTNHOST, S_BTNJOIN, S_DSPLIT, S_DHOST,
+    S_DJOIN, S_DSAVE, S_DNEW, S_GAME, S_MISSIONGROUP, S_MODGROUP, S_PLAYERS,
+    S_STARTFROM, S_NEWGAME, S_MENU, S_SAVE, S_EPISODE, S_MAP, S_DIFF, S_MORE,
+    S_LESS, S_PROFILE, S_SUMMARY, S_WEAPONSTAY, S_TEAMEXIT, S_FULLSCREEN,
+    S_LANGUAGE, S_PLAY, S_CLOSE, S_HOSTDECIDES, S_HELPSPLIT, S_HELPHOST,
+    S_HELPJOIN, S_NOGAMES, S_LASTERROR, S_NOSTART, S_SECRET, S_COPYFAIL,
+    S_GAMEEND, S_ADDMOD, S_ADDMAP, S_EDITOR, S_PICKMOD, S_PICKMAP, S_TOOLFAIL,
+    S_MODDONE, S_COUNT
 };
 
 static const wchar_t *strTR[S_COUNT] =
 {
-    L"Oyun:", L"Görev paketi:", L"Mod:", L"Görev paketleri (Spear of Destiny)",
-    L"Modlar", L"Nasıl oynanacak", L"Bu bilgisayarda (bölünmüş ekran)",
-    L"Oyuncu:", L"İnternette: oyunu ben açıyorum (host)",
-    L"İnternette: arkadaşımın oyununa katılıyorum", L"Başlangıç", L"Başla:",
-    L"Yeni oyun", L"Oyunun kendi menüsü (kayıt yükleme vb.)",
-    L"Kayıt %d: %hs", L"Bölüm:", L"Harita:", L"Zorluk:", L"Co-op kuralları",
-    L"Profil:",
+    L"\x25B6  Devam et:  %ls", L"\x25B6  Tekrar başlat:  %ls",
+    L"Bu bilgisayarda\n(bölünmüş ekran)", L"İnternette\noyun aç (host)",
+    L"Arkadaşıma\nkatıl",
+    L"bölünmüş ekran, %d kişi", L"internette host", L"arkadaşına katıl",
+    L"kayıt %d \"%hs\"", L"bölüm %d, harita %d",
+    L"Oyun:", L"Görev paketleri (Spear of Destiny)", L"Modlar", L"Oyuncu:",
+    L"Başla:", L"Yeni oyun", L"Oyunun kendi menüsü", L"Kayıt %d: %hs",
+    L"Bölüm:", L"Harita:", L"Zorluk:",
+    L"Ayrıntılı ayarlar \x25BE", L"Ayrıntılı ayarları gizle \x25B4",
+    L"Co-op kuralları:",
     L"%d kişide: düşman canı ×%ls · boss canı ×%ls · düşen mermi ×%ls · ayakta duran düşman sayısı ×%ls",
     L"Silahlar yerde kalsın (herkes her silahı bir kez alır)",
     L"Bölüm çıkışı: yaşayan herkes asansörün yanında olmalı",
-    L"Tam ekran", L"Başlat", L"Kapat",
-    L"Bölümü, zorluğu ve kuralları host seçer; aynı oyunu seçmeniz yeter.",
-    L"Her oyuncu kendi klavyesi/gamepad'iyle oynar. Oyunda: ESC menü, Tab harita, H gizli duvarlar.",
-    L"Oyun açılınca kodun ekranda (panoya da kopyalanır): arkadaşına gönder, onunkini Ctrl+V ile yapıştırıp Enter. Oyunda: ESC menü (ikiniz de durur), Tab harita, F10 çıkış.",
-    L"Oyun açılınca host'un kodunu Ctrl+V ile yapıştırıp Enter'a bas; kendi kodunu da ona gönder. Oyunda: ESC menü, Tab harita, F10 çıkış.",
+    L"Tam ekran", L"Dil:", L"Başlat", L"Kapat",
+    L"Bölümü, zorluğu ve kuralları host seçer; aynı oyunu seçmen yeter.",
+    L"Her oyuncu kendi klavyesi ya da gamepad'iyle oynar. Oyunda: ESC menü, Tab harita boyutu, H gizli duvarlar.",
+    L"Oyun açılınca kodun ekranda (panoya da kopyalanır): arkadaşına gönder, onunkini Ctrl+V ile yapıştırıp Enter. Oyunda: ESC menü (ikiniz de durur), Tab harita boyutu, F10 çıkış.",
+    L"Oyun açılınca host'un kodunu Ctrl+V ile yapıştırıp Enter'a bas; kendi kodunu da ona gönder. Oyunda: ESC menü, Tab harita boyutu, F10 çıkış.",
     L"Oyun bulunamadı: 'games' klasöründe oyun yok.",
     L"Son oyun bir hatayla kapandı: %ls",
     L"Oyun başlatılamadı: %ls",
     L"Gizli", L"Mod için eksik dosyalar kopyalanamadı.",
-    L"Oyun hemen kapandı (çıkış kodu %lu). Oyun klasöründeki last-error.txt ve net-log.txt dosyalarına bak."
+    L"Oyun hemen kapandı (çıkış kodu %lu). Oyun klasöründeki last-error.txt ve net-log.txt dosyalarına bak.",
+    L"Mod ekle…", L"Harita ekle…", L"Harita editörü",
+    L"Modu seç: zip dosyası ya da modun klasöründeki bir veri dosyası (GAMEMAPS, VSWAP ...)",
+    L"Haritanın geldiği zip ya da GAMEMAPS dosyasını seç",
+    L"Araç çalıştırılamadı: %ls", L"Mod ve harita ekleme"
 };
 
 static const wchar_t *strEN[S_COUNT] =
 {
-    L"Game:", L"Mission pack:", L"Mod:", L"Mission packs (Spear of Destiny)",
-    L"Mods", L"How to play", L"On this PC (split screen)", L"Players:",
-    L"Online: I start the game (host)", L"Online: I join my friend's game",
-    L"Start", L"Start:", L"New game", L"The game's own menu (load a save etc.)",
-    L"Save %d: %hs", L"Episode:", L"Map:", L"Difficulty:", L"Co-op rules",
-    L"Profile:",
+    L"\x25B6  Continue:  %ls", L"\x25B6  Start again:  %ls",
+    L"On this PC\n(split screen)", L"Online:\nstart a game (host)",
+    L"Join\na friend",
+    L"split screen, %d players", L"online host", L"join a friend",
+    L"save %d \"%hs\"", L"episode %d, map %d",
+    L"Game:", L"Mission packs (Spear of Destiny)", L"Mods", L"Players:",
+    L"Start:", L"New game", L"The game's own menu", L"Save %d: %hs",
+    L"Episode:", L"Map:", L"Difficulty:",
+    L"More settings \x25BE", L"Hide more settings \x25B4",
+    L"Co-op rules:",
     L"%d players: enemy HP ×%ls · boss HP ×%ls · dropped ammo ×%ls · number of standing enemies ×%ls",
     L"Weapons stay on the floor (everyone takes each one once)",
     L"Level exit: every living player must be at the exit",
-    L"Full screen", L"Play", L"Close",
+    L"Full screen", L"Language:", L"Play", L"Close",
     L"The host picks level, difficulty and rules; just pick the same game.",
-    L"Every player uses their own keyboard/gamepad. In the game: ESC menu, Tab map, H secret walls.",
-    L"When the game opens, your code is on the screen (and copied): send it to your friend, paste theirs with Ctrl+V and press Enter. In the game: ESC menu (pauses both), Tab map, F10 quit.",
-    L"When the game opens, paste the host's code with Ctrl+V and press Enter; send your code to the host. In the game: ESC menu, Tab map, F10 quit.",
+    L"Every player uses their own keyboard or gamepad. In the game: ESC menu, Tab map size, H secret walls.",
+    L"When the game opens, your code is on the screen (and copied): send it to your friend, paste theirs with Ctrl+V and press Enter. In the game: ESC menu (pauses both), Tab map size, F10 quit.",
+    L"When the game opens, paste the host's code with Ctrl+V and press Enter; send your code to the host. In the game: ESC menu, Tab map size, F10 quit.",
     L"No games found in the 'games' folder.",
     L"The last game ended with an error: %ls",
     L"Could not start the game: %ls",
     L"Secret", L"Could not copy the missing files for the mod.",
-    L"The game closed at once (exit code %lu). See last-error.txt and net-log.txt in the game folder."
+    L"The game closed at once (exit code %lu). See last-error.txt and net-log.txt in the game folder.",
+    L"Add a mod…", L"Add a map…", L"Map editor",
+    L"Pick the mod: a zip file or a data file in the mod's folder (GAMEMAPS, VSWAP ...)",
+    L"Pick the zip or GAMEMAPS file the map comes from",
+    L"Could not run the tool: %ls", L"Adding mods and maps"
 };
 
 static int lang = 0;                    /* 0 Turkish, 1 English */
@@ -123,9 +148,7 @@ static const int profileNum[4][4] =
     { 100, 200, 100, 150 }
 };
 
-static const wchar_t *diffTR[4] = { L"Can I play, Daddy? (çok kolay)",
-    L"Don't hurt me. (kolay)", L"Bring 'em on! (normal)",
-    L"I am Death incarnate! (zor)" };
+static const wchar_t *diffTR[4] = { L"Çok kolay", L"Kolay", L"Normal", L"Zor" };
 static const wchar_t *diffEN[4] = { L"Can I play, Daddy?", L"Don't hurt me.",
     L"Bring 'em on!", L"I am Death incarnate!" };
 static const char *diffArg[4] = { "--baby", "--easy", "--normal", "--hard" };
@@ -243,7 +266,10 @@ static void FindMods (void)
             *e = *base;
             e->group = 2;
             e->modbase = 0;
-            swprintf (e->name, 64, L"%ls (%ls)", fd.cFileName, base->name);
+            wchar_t ini[MAX_PATH], title[64];
+            swprintf (ini, MAX_PATH, L"%ls\\mod.ini", dir);
+            GetPrivateProfileStringW (L"mod", L"name", fd.cFileName, title, 64, ini);
+            swprintf (e->name, 64, L"%ls (%ls)", title, base->name);
             wcsncpy (e->section, fd.cFileName, 63);
             wcsncpy (e->dir, dir, MAX_PATH - 1);
             wcsncpy (e->base, base->dir, MAX_PATH - 1);
@@ -291,31 +317,33 @@ static void FindGames (void)
 
 enum
 {
-    ID_GAME = 100, ID_SUB, ID_SUBLABEL, ID_LANG, ID_HOWBOX, ID_SPLIT, ID_HOST,
-    ID_JOIN, ID_PLAYERS, ID_PLAYERSLABEL, ID_STARTBOX, ID_STARTLABEL,
-    ID_START, ID_EPLABEL, ID_EPISODE, ID_MAPLABEL, ID_MAP, ID_DIFFLABEL,
-    ID_DIFF, ID_RULESBOX, ID_PROFLABEL, ID_PROFILE, ID_SUMMARY, ID_WEAPONSTAY,
-    ID_TEAMEXIT, ID_FULLSCREEN, ID_PLAY, ID_CLOSE, ID_HELP, ID_STATUS,
-    ID_GAMELABEL, ID_HOSTNOTE
+    ID_CONTINUE = 100, ID_SPLIT, ID_HOST, ID_JOIN, ID_GAMELABEL, ID_GAME,
+    ID_SUB, ID_ADDMOD, ID_ADDMAP, ID_EDITOR, ID_STARTLABEL, ID_START,
+    ID_PLAYERSLABEL, ID_PLAYERS, ID_EPLABEL, ID_EPISODE, ID_DIFFLABEL, ID_DIFF,
+    ID_HOSTNOTE, ID_MORE, ID_MAPLABEL, ID_MAP, ID_FULLSCREEN, ID_LANGLABEL,
+    ID_LANG, ID_PROFLABEL, ID_PROFILE, ID_SUMMARY, ID_WEAPONSTAY, ID_TEAMEXIT,
+    ID_HELP, ID_PLAY, ID_CLOSE, ID_STATUS
 };
 
 static HWND wnd;
-static HFONT font, bold;
+static HFONT font, bold, big;
 static int dpi = 96;
 static wchar_t iniPath[MAX_PATH];
 static wchar_t statusText[600];
 static int startSaveSlot[16];           /* start combo item -> save slot */
 static int startKind[16];               /* 0 new, 1 menu, 2 save */
+static int showMore = 0;
+static int haveLast = 0;                /* launcher.ini has a last game */
+static wchar_t modTool[MAX_PATH], editorTool[MAX_PATH], toolDir[MAX_PATH];
 
 static int S (int v) { return MulDiv (v, dpi, 96); }
 
 static HWND Ctl (const wchar_t *cls, const wchar_t *text, DWORD style,
-    int x, int y, int w, int h, int id)
+    int id, HFONT f)
 {
-    HWND c = CreateWindowExW (0, cls, text, WS_CHILD | WS_VISIBLE | style,
-        S (x), S (y), S (w), S (h), wnd, (HMENU) (INT_PTR) id,
-        GetModuleHandleW (NULL), NULL);
-    SendMessageW (c, WM_SETFONT, (WPARAM) font, TRUE);
+    HWND c = CreateWindowExW (0, cls, text, WS_CHILD | style, 0, 0, 10, 10,
+        wnd, (HMENU) (INT_PTR) id, GetModuleHandleW (NULL), NULL);
+    SendMessageW (c, WM_SETFONT, (WPARAM) f, TRUE);
     return c;
 }
 
@@ -327,7 +355,15 @@ static void Add (int id, const wchar_t *s) { SendMessageW (Item (id), CB_ADDSTRI
 static int Checked (int id) { return SendMessageW (Item (id), BM_GETCHECK, 0, 0) == BST_CHECKED; }
 static void Check (int id, int on) { SendMessageW (Item (id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
 static void Enable (int id, int on) { EnableWindow (Item (id), on); }
-static void Show (int id, int on) { ShowWindow (Item (id), on ? SW_SHOW : SW_HIDE); }
+
+/* place a control (DIP units) and show it, or hide it */
+static void Place (int id, int on, int x, int y, int w, int h)
+{
+    HWND c = Item (id);
+    if (on)
+        SetWindowPos (c, NULL, S (x), S (y), S (w), S (h), SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow (c, on ? SW_SHOW : SW_HIDE);
+}
 
 static int Mode (void)                  /* 0 split, 1 host, 2 join */
 {
@@ -356,10 +392,10 @@ static int CurrentEntry (void)
     return -1;
 }
 
-static void Players (int *n)
+static int Players (void)
 {
-    *n = Mode () == 0 ? Sel (ID_PLAYERS) + 2 : 2;
-    if (*n < 2) *n = 2;
+    const int n = Mode () == 0 ? Sel (ID_PLAYERS) + 2 : 2;
+    return n < 2 ? 2 : n;
 }
 
 static void FormatX (wchar_t *out, int pct)
@@ -376,9 +412,7 @@ static void UpdateSummary (void)
 {
     int p = Sel (ID_PROFILE);
     if (p < 0) p = 2;
-    int n;
-    Players (&n);
-    const int extra = n - 1;
+    const int n = Players (), extra = n - 1;
     wchar_t a[16], b[16], c[16], d[16], s[300];
     FormatX (a, 100 + profileNum[p][0] * extra);
     FormatX (b, 100 + profileNum[p][1] * extra);
@@ -403,6 +437,54 @@ static void ReadSaveTitle (const wchar_t *path, char *title)
             *p = ' ';
 }
 
+/* a split-screen save keeps its player count and layout (SplitWolf stores
+   the view sizes): after the 32-byte title, int instance, players, layout */
+static int ReadSaveLayout (const wchar_t *path, int *players, const char **layout)
+{
+    static const char *names[] = { "1x1", "2x1", "1x2", "3x1", "1x3", "2x2", "4x1", "1x4" };
+    FILE *f = _wfopen (path, L"rb");
+    if (!f)
+        return 0;
+    int v[3] = { 0, 0, 0 };
+    const int ok = fseek (f, 32, SEEK_SET) == 0 && fread (v, sizeof (int), 3, f) == 3;
+    fclose (f);
+    if (!ok || v[1] < 2 || v[1] > 4 || v[2] < 0 || v[2] > 7)
+        return 0;
+    *players = v[1];
+    *layout = names[v[2]];
+    return 1;
+}
+
+/* saves of a game for a mode: split screen "savegam", online "netgame" */
+static void SavePath (const Entry *g, int mode, int slot, wchar_t *out)
+{
+    swprintf (out, MAX_PATH, L"%ls\\%ls%d.%ls", g->dir,
+        mode == 1 ? L"netgame" : L"savegam", slot, g->ext);
+}
+
+/* the newest save of that game and mode, or -1 */
+static int NewestSave (const Entry *g, int mode)
+{
+    int best = -1;
+    ULONGLONG bestTime = 0;
+    for (int slot = 0; slot < 10; slot++)
+    {
+        wchar_t path[MAX_PATH];
+        SavePath (g, mode, slot, path);
+        WIN32_FILE_ATTRIBUTE_DATA fa;
+        if (!GetFileAttributesExW (path, GetFileExInfoStandard, &fa))
+            continue;
+        const ULONGLONG t = ((ULONGLONG) fa.ftLastWriteTime.dwHighDateTime << 32) |
+            fa.ftLastWriteTime.dwLowDateTime;
+        if (best < 0 || t > bestTime)
+        {
+            best = slot;
+            bestTime = t;
+        }
+    }
+    return best;
+}
+
 static void FillStart (void)
 {
     const int e = CurrentEntry ();
@@ -412,29 +494,36 @@ static void FillStart (void)
     int k = 0;
     Add (ID_START, T (S_NEWGAME));
     startKind[k++] = 0;
-    if (mode == 0)
+    if (e >= 0 && mode != 2)
     {
-        Add (ID_START, T (S_MENU));
-        startKind[k++] = 1;
-    }
-    if (mode == 1 && e >= 0)
-    {
-        for (int slot = 0; slot < 10 && k < 16; slot++)
+        for (int slot = 0; slot < 10 && k < 15; slot++)
         {
             wchar_t path[MAX_PATH];
-            swprintf (path, MAX_PATH, L"%ls\\netgame%d.%ls", entries[e].dir, slot,
-                entries[e].ext);
+            SavePath (&entries[e], mode, slot, path);
             if (!FileExists (path))
                 continue;
             char title[33];
             ReadSaveTitle (path, title);
-            wchar_t s[100];
+            wchar_t s[120];
             swprintf (s, 100, T (S_SAVE), slot, title);
+            int sp;
+            const char *sl;
+            if (mode == 0 && ReadSaveLayout (path, &sp, &sl))
+            {
+                wchar_t p[24];
+                swprintf (p, 24, lang ? L"  (%d players)" : L"  (%d kişi)", sp);
+                wcscat (s, p);
+            }
             Add (ID_START, s);
             startKind[k] = 2;
             startSaveSlot[k] = slot;
             k++;
         }
+    }
+    if (mode == 0)
+    {
+        Add (ID_START, T (S_MENU));
+        startKind[k++] = 1;
     }
     SetSel (ID_START, old >= 0 && old < k ? old : 0);
 }
@@ -470,46 +559,14 @@ static void FillEpisodes (void)
     SetSel (ID_MAP, oldMap >= 0 && oldMap < g->maps ? oldMap : 0);
 }
 
-static void UpdateEnables (void)
-{
-    const int mode = Mode ();
-    const int join = mode == 2;
-    const int kind = Sel (ID_START) >= 0 ? startKind[Sel (ID_START)] : 0;
-    Enable (ID_PLAYERS, mode == 0);
-    Enable (ID_PLAYERSLABEL, mode == 0);
-    Enable (ID_START, !join);
-    Enable (ID_STARTLABEL, !join);
-    const int newGame = !join && kind == 0;
-    const int e = CurrentEntry ();
-    Enable (ID_EPISODE, newGame && e >= 0 && entries[e].episodes > 1);
-    Enable (ID_EPLABEL, newGame);
-    Enable (ID_MAP, newGame);
-    Enable (ID_MAPLABEL, newGame);
-    Enable (ID_DIFF, newGame);
-    Enable (ID_DIFFLABEL, newGame);
-    Enable (ID_PROFILE, !join);
-    Enable (ID_PROFLABEL, !join);
-    Enable (ID_WEAPONSTAY, !join);
-    Enable (ID_TEAMEXIT, !join);
-    Show (ID_SUMMARY, !join);
-    Show (ID_HOSTNOTE, join);
-    Enable (ID_PLAY, e >= 0);
-    SetWindowTextW (Item (ID_HELP), T (mode == 0 ? S_HELPSPLIT :
-        mode == 1 ? S_HELPHOST : S_HELPJOIN));
-    UpdateSummary ();
-}
-
 static void FillSub (void)
 {
     const int t = Sel (ID_GAME);
     const int old = Sel (ID_SUB);
     Clear (ID_SUB);
     const int group = (t >= 0 && t < numTop) ? top[t].group : 0;
-    Show (ID_SUB, group != 0);
-    Show (ID_SUBLABEL, group != 0);
     if (!group)
         return;
-    SetWindowTextW (Item (ID_SUBLABEL), T (group == 1 ? S_MISSION : S_MOD));
     int k = 0;
     for (int i = 0; i < numEntries; i++)
         if (entries[i].group == group)
@@ -562,35 +619,181 @@ static void FillFixed (void)
     SetSel (ID_PROFILE, old >= 0 ? old : 2);
 }
 
+/* the text of the "continue" button, from launcher.ini */
+static void ContinueText (void)
+{
+    wchar_t game[64];
+    GetPrivateProfileStringW (L"launcher", L"game", L"", game, 64, iniPath);
+    haveLast = 0;
+    int e = -1;
+    for (int i = 0; i < numEntries; i++)
+        if (!_wcsicmp (entries[i].section, game))
+            e = i;
+    if (e < 0)
+        return;
+    const int mode = GetPrivateProfileIntW (L"launcher", L"mode", 0, iniPath);
+    int players = GetPrivateProfileIntW (L"launcher", L"players", 2, iniPath);
+    wchar_t how[80], where[120], all[300], s[340];
+    where[0] = 0;
+    int cont = 0;
+    if (mode != 2)
+    {
+        const int slot = NewestSave (&entries[e], mode);
+        if (slot >= 0)
+        {
+            wchar_t path[MAX_PATH];
+            char title[33];
+            const char *layout;
+            SavePath (&entries[e], mode, slot, path);
+            if (mode == 0)
+                ReadSaveLayout (path, &players, &layout);
+            ReadSaveTitle (path, title);
+            swprintf (where, 120, T (S_DSAVE), slot, title);
+            cont = 1;
+        }
+        else
+            swprintf (where, 120, T (S_DNEW),
+                GetPrivateProfileIntW (L"launcher", L"episode", 0, iniPath) + 1,
+                GetPrivateProfileIntW (L"launcher", L"map", 0, iniPath) + 1);
+    }
+    if (mode == 0)
+        swprintf (how, 80, T (S_DSPLIT), players);
+    else
+        wcscpy (how, T (mode == 1 ? S_DHOST : S_DJOIN));
+    swprintf (all, 300, where[0] ? L"%ls · %ls · %ls" : L"%ls · %ls", entries[e].name, how, where);
+    swprintf (s, 340, T (cont ? S_CONTINUE : S_AGAIN), all);
+    SetWindowTextW (Item (ID_CONTINUE), s);
+    haveLast = 1;
+}
+
+/* everything's position: rows from the top, hidden rows take no room */
+static void Layout (void)
+{
+    const int mode = Mode ();
+    const int join = mode == 2;
+    const int e = CurrentEntry ();
+    const int t = Sel (ID_GAME);
+    const int sub = t >= 0 && t < numTop && top[t].group != 0;
+    const int tools = modTool[0] || editorTool[0];
+    const int kind = Sel (ID_START) >= 0 ? startKind[Sel (ID_START)] : 0;
+    const int newGame = !join && kind == 0;
+    int y = 12;
+
+    Place (ID_CONTINUE, haveLast, 14, y, 512, 46);
+    if (haveLast)
+        y += 56;
+
+    Place (ID_SPLIT, 1, 14, y, 168, 52);
+    Place (ID_HOST, 1, 186, y, 168, 52);
+    Place (ID_JOIN, 1, 358, y, 168, 52);
+    y += 64;
+
+    Place (ID_GAMELABEL, 1, 14, y + 4, 92, 20);
+    Place (ID_GAME, 1, 110, y, sub ? 206 : 416, 400);
+    Place (ID_SUB, sub, 322, y, 204, 400);
+    y += 32;
+
+    Place (ID_ADDMOD, modTool[0] != 0, 110, y, 132, 26);
+    Place (ID_ADDMAP, modTool[0] != 0, 248, y, 132, 26);
+    Place (ID_EDITOR, editorTool[0] != 0, 386, y, 140, 26);
+    if (tools)
+        y += 34;
+
+    Place (ID_STARTLABEL, !join, 14, y + 4, 92, 20);
+    Place (ID_START, !join, 110, y, mode == 0 && kind != 2 ? 280 : 416, 400);
+    Place (ID_PLAYERSLABEL, mode == 0 && kind != 2, 396, y + 4, 66, 20);
+    Place (ID_PLAYERS, mode == 0 && kind != 2, 466, y, 60, 200);
+    Place (ID_HOSTNOTE, join, 14, y + 2, 512, 22);
+    y += 32;
+
+    Place (ID_EPLABEL, newGame, 14, y + 4, 92, 20);
+    Place (ID_EPISODE, newGame, 110, y, 220, 400);
+    Place (ID_DIFFLABEL, newGame, 336, y + 4, 60, 20);
+    Place (ID_DIFF, newGame, 398, y, 128, 200);
+    Enable (ID_EPISODE, e >= 0 && entries[e].episodes > 1);
+    if (newGame)
+        y += 34;
+
+    Place (ID_MORE, 1, 14, y, 250, 26);
+    SetWindowTextW (Item (ID_MORE), T (showMore ? S_LESS : S_MORE));
+    y += 34;
+
+    const int rules = showMore && !join;
+    Place (ID_MAPLABEL, showMore && newGame, 14, y + 4, 92, 20);
+    Place (ID_MAP, showMore && newGame, 110, y, 110, 400);
+    Place (ID_FULLSCREEN, showMore, newGame ? 236 : 14, y + 2, 120, 22);
+    Place (ID_LANGLABEL, showMore, 370, y + 4, 50, 20);
+    Place (ID_LANG, showMore, 422, y, 104, 100);
+    if (showMore)
+        y += 34;
+    Place (ID_PROFLABEL, rules, 14, y + 4, 92, 20);
+    Place (ID_PROFILE, rules, 110, y, 416, 200);
+    if (rules)
+        y += 32;
+    Place (ID_SUMMARY, rules, 14, y, 512, 36);
+    if (rules)
+        y += 38;
+    Place (ID_WEAPONSTAY, rules, 14, y, 512, 22);
+    if (rules)
+        y += 24;
+    Place (ID_TEAMEXIT, rules, 14, y, 512, 22);
+    if (rules)
+        y += 30;
+
+    Place (ID_HELP, 1, 14, y, 512, 50);
+    y += 56;
+    Place (ID_PLAY, 1, 290, y, 116, 36);
+    Place (ID_CLOSE, 1, 412, y, 114, 36);
+    y += 44;
+    Place (ID_STATUS, 1, 14, y, 512, 36);
+    y += 40;
+
+    SetWindowTextW (Item (ID_HELP), T (mode == 0 ? S_HELPSPLIT :
+        mode == 1 ? S_HELPHOST : S_HELPJOIN));
+    SetWindowTextW (Item (ID_STATUS), statusText[0] ? statusText :
+        (numEntries ? L"" : T (S_NOGAMES)));
+    Enable (ID_PLAY, e >= 0);
+    Enable (ID_CONTINUE, haveLast);
+    UpdateSummary ();
+
+    /* the window grows and shrinks with the rows */
+    RECT r = { 0, 0, S (540), S (y) };
+    const DWORD style = (DWORD) GetWindowLongW (wnd, GWL_STYLE);
+    AdjustWindowRect (&r, style, FALSE);
+    SetWindowPos (wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top,
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect (wnd, NULL, TRUE);
+}
+
 static void SetTexts (void)
 {
+    SetWindowTextW (Item (ID_SPLIT), T (S_BTNSPLIT));
+    SetWindowTextW (Item (ID_HOST), T (S_BTNHOST));
+    SetWindowTextW (Item (ID_JOIN), T (S_BTNJOIN));
     SetWindowTextW (Item (ID_GAMELABEL), T (S_GAME));
-    SetWindowTextW (Item (ID_HOWBOX), T (S_HOW));
-    SetWindowTextW (Item (ID_SPLIT), T (S_SPLIT));
-    SetWindowTextW (Item (ID_PLAYERSLABEL), T (S_PLAYERS));
-    SetWindowTextW (Item (ID_HOST), T (S_HOST));
-    SetWindowTextW (Item (ID_JOIN), T (S_JOIN));
-    SetWindowTextW (Item (ID_STARTBOX), T (S_START));
+    SetWindowTextW (Item (ID_ADDMOD), T (S_ADDMOD));
+    SetWindowTextW (Item (ID_ADDMAP), T (S_ADDMAP));
+    SetWindowTextW (Item (ID_EDITOR), T (S_EDITOR));
     SetWindowTextW (Item (ID_STARTLABEL), T (S_STARTFROM));
+    SetWindowTextW (Item (ID_PLAYERSLABEL), T (S_PLAYERS));
     SetWindowTextW (Item (ID_EPLABEL), T (S_EPISODE));
-    SetWindowTextW (Item (ID_MAPLABEL), T (S_MAP));
     SetWindowTextW (Item (ID_DIFFLABEL), T (S_DIFF));
-    SetWindowTextW (Item (ID_RULESBOX), T (S_RULES));
+    SetWindowTextW (Item (ID_HOSTNOTE), T (S_HOSTDECIDES));
+    SetWindowTextW (Item (ID_MAPLABEL), T (S_MAP));
+    SetWindowTextW (Item (ID_FULLSCREEN), T (S_FULLSCREEN));
+    SetWindowTextW (Item (ID_LANGLABEL), T (S_LANGUAGE));
     SetWindowTextW (Item (ID_PROFLABEL), T (S_PROFILE));
     SetWindowTextW (Item (ID_WEAPONSTAY), T (S_WEAPONSTAY));
     SetWindowTextW (Item (ID_TEAMEXIT), T (S_TEAMEXIT));
-    SetWindowTextW (Item (ID_FULLSCREEN), T (S_FULLSCREEN));
     SetWindowTextW (Item (ID_PLAY), T (S_PLAY));
     SetWindowTextW (Item (ID_CLOSE), T (S_CLOSE));
-    SetWindowTextW (Item (ID_HOSTNOTE), T (S_HOSTDECIDES));
     FillTop ();
     FillSub ();
     FillFixed ();
     FillEpisodes ();
     FillStart ();
-    UpdateEnables ();
-    SetWindowTextW (Item (ID_STATUS), statusText[0] ? statusText :
-        (numEntries ? L"" : T (S_NOGAMES)));
+    ContinueText ();
+    Layout ();
 }
 
 /* ------------------------------------------------------------------------ */
@@ -608,7 +811,6 @@ static void SaveSettings (void)
     }
     PUT (L"mode", L"%d", Mode ());
     PUT (L"players", L"%d", Sel (ID_PLAYERS) + 2);
-    PUT (L"start", L"%d", Sel (ID_START));
     PUT (L"episode", L"%d", Sel (ID_EPISODE));
     PUT (L"map", L"%d", Sel (ID_MAP));
     PUT (L"difficulty", L"%d", Sel (ID_DIFF));
@@ -617,6 +819,7 @@ static void SaveSettings (void)
     PUT (L"teamexit", L"%d", Checked (ID_TEAMEXIT));
     PUT (L"fullscreen", L"%d", Checked (ID_FULLSCREEN));
     PUT (L"language", L"%d", lang);
+    PUT (L"more", L"%d", showMore);
 #undef PUT
 }
 
@@ -625,6 +828,7 @@ static int GetI (const wchar_t *k, int def)
     return GetPrivateProfileIntW (L"launcher", k, def, iniPath);
 }
 
+/* the controls as they were at the last start */
 static void LoadSettings (void)
 {
     wchar_t game[64];
@@ -659,7 +863,7 @@ static void LoadSettings (void)
     SetSel (ID_PLAYERS, (p >= 2 && p <= 4 ? p : 2) - 2);
     FillEpisodes ();
     FillStart ();
-    SetSel (ID_START, 0);               /* saves change; start from "new" */
+    SetSel (ID_START, 0);
     const int ep = GetI (L"episode", 0), map = GetI (L"map", 0);
     if (ep >= 0) SetSel (ID_EPISODE, ep);
     if (Sel (ID_EPISODE) < 0) SetSel (ID_EPISODE, 0);
@@ -672,7 +876,8 @@ static void LoadSettings (void)
     Check (ID_WEAPONSTAY, GetI (L"weaponstay", 1));
     Check (ID_TEAMEXIT, GetI (L"teamexit", 1));
     Check (ID_FULLSCREEN, GetI (L"fullscreen", 1));
-    UpdateEnables ();
+    showMore = GetI (L"more", 0) != 0;
+    Layout ();
 }
 
 /* ------------------------------------------------------------------------ */
@@ -718,20 +923,28 @@ static void Launch (void)
     if (g->group == 2 && !CompleteMod (g))
     {
         wcscpy (statusText, T (S_COPYFAIL));
-        SetWindowTextW (Item (ID_STATUS), statusText);
+        Layout ();
         return;
     }
     const int mode = Mode ();
-    int players;
-    Players (&players);
+    const int players = Players ();
     const int kind = Sel (ID_START) >= 0 ? startKind[Sel (ID_START)] : 0;
 
     char opt[512] = "";
     char tmp[128];
     if (mode == 0)
     {
+        /* a save brings its own player count: the views must match it */
+        int n = players;
+        const char *layout = players == 2 ? "2x1" : "2x2";
+        if (kind == 2)
+        {
+            wchar_t path[MAX_PATH];
+            SavePath (g, 0, startSaveSlot[Sel (ID_START)], path);
+            ReadSaveLayout (path, &n, &layout);
+        }
         snprintf (tmp, sizeof (tmp), " --split %d --splitlayout %s --res 640 400",
-            players, players == 2 ? "2x1" : "2x2");
+            n, layout);
         strcat (opt, tmp);
     }
     else
@@ -785,13 +998,39 @@ static void Launch (void)
         FormatMessageW (FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
             NULL, GetLastError (), 0, msg, 300, NULL);
         swprintf (statusText, 600, T (S_NOSTART), msg);
-        SetWindowTextW (Item (ID_STATUS), statusText);
+        Layout ();
         return;
     }
     CloseHandle (pi.hThread);
     gameProcess = pi.hProcess;
     ShowWindow (wnd, SW_HIDE);
     CreateThread (NULL, 0, WaitThread, pi.hProcess, 0, NULL);
+}
+
+/* "continue": the last settings, from the newest save if there is one */
+static void Continue (void)
+{
+    LoadSettings ();
+    const int e = CurrentEntry ();
+    if (e < 0)
+        return;
+    const int mode = Mode ();
+    if (mode != 2)
+    {
+        const int slot = NewestSave (&entries[e], mode);
+        if (slot >= 0)
+        {
+            FillStart ();
+            for (int k = 0; k < 16; k++)
+                if (startKind[k] == 2 && startSaveSlot[k] == slot)
+                {
+                    SetSel (ID_START, k);
+                    break;
+                }
+        }
+    }
+    Layout ();
+    Launch ();
 }
 
 static void GameEnded (DWORD code)
@@ -825,60 +1064,247 @@ static void GameEnded (DWORD code)
             swprintf (statusText, 600, T (S_GAMEEND), (unsigned long) code);
     }
     FillStart ();                       /* a new save may be there now */
-    UpdateEnables ();
-    SetWindowTextW (Item (ID_STATUS), statusText);
+    ContinueText ();
+    Layout ();
     ShowWindow (wnd, SW_SHOW);
     SetForegroundWindow (wnd);
+}
+
+/* ------------------------------------------------------------------------ */
+/* tools: adding mods and maps, the map editor */
+
+static void FindTools (void)
+{
+    modTool[0] = editorTool[0] = toolDir[0] = 0;
+    for (int i = 0; i < numEntries; i++)
+    {
+        if (!entries[i].modbase || entries[i].group)
+            continue;
+        wchar_t p[MAX_PATH];
+        swprintf (p, MAX_PATH, L"%ls\\wolfmod.exe", entries[i].dir);
+        if (!modTool[0] && FileExists (p))
+            wcscpy (modTool, p);
+        swprintf (p, MAX_PATH, L"%ls\\splitwolf-editor.exe", entries[i].dir);
+        if (!editorTool[0] && FileExists (p))
+        {
+            wcscpy (editorTool, p);
+            wcscpy (toolDir, entries[i].dir);
+        }
+    }
+}
+
+static int PickFile (const wchar_t *title, wchar_t *out)
+{
+    OPENFILENAMEW ofn;
+    memset (&ofn, 0, sizeof (ofn));
+    out[0] = 0;
+    ofn.lStructSize = sizeof (ofn);
+    ofn.hwndOwner = wnd;
+    ofn.lpstrFilter = L"Zip, GAMEMAPS\0*.zip;GAMEMAPS.*;*.WL6;*.SOD;*.SD2;*.SD3;*.WL1\0*.*\0*.*\0";
+    ofn.lpstrFile = out;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = title;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    return GetOpenFileNameW (&ofn);
+}
+
+/* after wolfmod: "@select <mod folder> <episode> <map>" picks what it added */
+static void SelectAdded (const wchar_t *folder, int episode, int map)
+{
+    int e = -1;
+    for (int i = 0; i < numEntries; i++)
+        if (entries[i].group == 2 && !_wcsicmp (entries[i].section, folder))
+            e = i;
+    if (e < 0)
+        return;
+    for (int t = 0; t < numTop; t++)
+        if (top[t].entry < 0 && top[t].group == 2)
+            SetSel (ID_GAME, t);
+    FillSub ();
+    int k = 0;
+    for (int i = 0; i < numEntries; i++)
+        if (entries[i].group == 2)
+        {
+            if (i == e)
+                SetSel (ID_SUB, k);
+            k++;
+        }
+    FillEpisodes ();
+    FillStart ();
+    SetSel (ID_START, 0);
+    if (episode < entries[e].episodes)
+        SetSel (ID_EPISODE, episode);
+    if (map < entries[e].maps)
+        SetSel (ID_MAP, map);
+    if (map > 0)
+        showMore = 1;                   /* the map choice is in the details */
+}
+
+/* runs wolfmod.exe (import: a mod, addmap: one map) and shows its report */
+static void RunModTool (int addMap)
+{
+    wchar_t src[MAX_PATH];
+    if (!modTool[0] || !PickFile (T (addMap ? S_PICKMAP : S_PICKMOD), src))
+        return;
+    wchar_t cmd[2048];
+    swprintf (cmd, 2048, L"\"%ls\" %ls \"%ls\" \"%ls\"%ls", modTool,
+        addMap ? L"addmap" : L"import", src, root, lang ? L" --en" : L"");
+
+    SECURITY_ATTRIBUTES sa = { sizeof (sa), NULL, TRUE };
+    HANDLE rd, wr;
+    if (!CreatePipe (&rd, &wr, &sa, 0))
+        return;
+    SetHandleInformation (rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset (&si, 0, sizeof (si));
+    si.cb = sizeof (si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    si.hStdInput = GetStdHandle (STD_INPUT_HANDLE);
+    HCURSOR old = SetCursor (LoadCursor (NULL, IDC_WAIT));
+    if (!CreateProcessW (modTool, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL,
+        root, &si, &pi))
+    {
+        CloseHandle (rd);
+        CloseHandle (wr);
+        SetCursor (old);
+        swprintf (statusText, 600, T (S_TOOLFAIL), modTool);
+        Layout ();
+        return;
+    }
+    CloseHandle (wr);
+    static char out[32768];
+    DWORD total = 0, n;
+    while (total < sizeof (out) - 1 &&
+        ReadFile (rd, out + total, sizeof (out) - 1 - total, &n, NULL) && n)
+        total += n;
+    out[total] = 0;
+    CloseHandle (rd);
+    WaitForSingleObject (pi.hProcess, 120000);
+    DWORD code = 1;
+    GetExitCodeProcess (pi.hProcess, &code);
+    CloseHandle (pi.hProcess);
+    CloseHandle (pi.hThread);
+    SetCursor (old);
+
+    /* the report without the "@select" line, which says what to pick */
+    static wchar_t wout[32768];
+    MultiByteToWideChar (CP_UTF8, 0, out, -1, wout, 32768);
+    wchar_t selFolder[64] = L"";
+    int selEp = 0, selMap = 0;
+    wchar_t *at = wcsstr (wout, L"@select ");
+    if (at)
+    {
+        wchar_t *line = at + 8, *end = wcschr (line, L'\n');
+        if (end)
+            *end = 0;
+        /* "<folder with spaces> <episode> <map>": numbers from the right */
+        wchar_t *sp2 = wcsrchr (line, L' ');
+        if (sp2)
+        {
+            selMap = _wtoi (sp2 + 1);
+            *sp2 = 0;
+            wchar_t *sp1 = wcsrchr (line, L' ');
+            if (sp1)
+            {
+                selEp = _wtoi (sp1 + 1);
+                *sp1 = 0;
+                wcsncpy (selFolder, line, 63);
+                selFolder[63] = 0;
+            }
+        }
+        *at = 0;
+    }
+    for (int len = (int) wcslen (wout); len > 0 &&
+        (wout[len - 1] == L'\n' || wout[len - 1] == L'\r'); len--)
+        wout[len - 1] = 0;
+    MessageBoxW (wnd, wout, T (S_MODDONE), code == 0 ? MB_ICONINFORMATION :
+        code == 2 ? MB_ICONWARNING : MB_ICONERROR);
+    FindGames ();
+    FindTools ();
+    SetTexts ();
+    if (selFolder[0])
+    {
+        SelectAdded (selFolder, selEp, selMap);
+        Layout ();
+    }
+}
+
+/* the editor: on its own, or to add one map from a zip or GAMEMAPS file */
+static void StartEditor (int addMap)
+{
+    wchar_t src[MAX_PATH] = L"";
+    if (!editorTool[0] || (addMap && !PickFile (T (S_PICKMAP), src)))
+        return;
+    wchar_t cmd[2048];
+    swprintf (cmd, 2048, L"\"%ls\" --root \"%ls\"%ls%ls%ls%ls", editorTool, root,
+        addMap ? L" --import \"" : L"", src, addMap ? L"\"" : L"",
+        lang ? L" --en" : L"");
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset (&si, 0, sizeof (si));
+    si.cb = sizeof (si);
+    wcsncpy (gameDir, toolDir, MAX_PATH - 1);
+    if (!CreateProcessW (editorTool, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+        NULL, toolDir, &si, &pi))
+    {
+        swprintf (statusText, 600, T (S_TOOLFAIL), editorTool);
+        Layout ();
+        return;
+    }
+    CloseHandle (pi.hThread);
+    gameProcess = pi.hProcess;
+    ShowWindow (wnd, SW_HIDE);
+    CreateThread (NULL, 0, WaitThread, pi.hProcess, 0, NULL);
 }
 
 /* ------------------------------------------------------------------------ */
 
 static void CreateControls (void)
 {
-    Ctl (L"STATIC", L"", 0, 16, 16, 110, 20, ID_GAMELABEL);
-    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 130, 12, 300, 300, ID_GAME);
-    HWND l = Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 440, 12, 80, 100, ID_LANG);
-    SendMessageW (l, CB_ADDSTRING, 0, (LPARAM) L"Türkçe");
-    SendMessageW (l, CB_ADDSTRING, 0, (LPARAM) L"English");
-    SendMessageW (l, CB_SETCURSEL, lang, 0);
-    Ctl (L"STATIC", L"", 0, 16, 46, 110, 20, ID_SUBLABEL);
-    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 130, 42, 390, 300, ID_SUB);
-
-    Ctl (L"BUTTON", L"", BS_GROUPBOX, 10, 74, 510, 104, ID_HOWBOX);
-    Ctl (L"BUTTON", L"", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 22, 96, 330, 22, ID_SPLIT);
-    Ctl (L"BUTTON", L"", BS_AUTORADIOBUTTON, 22, 122, 480, 22, ID_HOST);
-    Ctl (L"BUTTON", L"", BS_AUTORADIOBUTTON, 22, 148, 480, 22, ID_JOIN);
-    Ctl (L"STATIC", L"", SS_RIGHT | WS_GROUP, 360, 98, 80, 20, ID_PLAYERSLABEL);
-    HWND pl = Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 446, 94, 60, 100, ID_PLAYERS);
+    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, ID_CONTINUE, bold);
+    Ctl (L"BUTTON", L"", BS_AUTORADIOBUTTON | BS_PUSHLIKE | BS_MULTILINE | WS_GROUP | WS_TABSTOP, ID_SPLIT, font);
+    Ctl (L"BUTTON", L"", BS_AUTORADIOBUTTON | BS_PUSHLIKE | BS_MULTILINE, ID_HOST, font);
+    Ctl (L"BUTTON", L"", BS_AUTORADIOBUTTON | BS_PUSHLIKE | BS_MULTILINE, ID_JOIN, font);
+    Ctl (L"STATIC", L"", WS_GROUP, ID_GAMELABEL, font);
+    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_GAME, font);
+    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_SUB, font);
+    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, ID_ADDMOD, font);
+    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, ID_ADDMAP, font);
+    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, ID_EDITOR, font);
+    Ctl (L"STATIC", L"", 0, ID_STARTLABEL, font);
+    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_START, font);
+    Ctl (L"STATIC", L"", SS_RIGHT, ID_PLAYERSLABEL, font);
+    HWND pl = Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_PLAYERS, font);
     SendMessageW (pl, CB_ADDSTRING, 0, (LPARAM) L"2");
     SendMessageW (pl, CB_ADDSTRING, 0, (LPARAM) L"3");
     SendMessageW (pl, CB_ADDSTRING, 0, (LPARAM) L"4");
     SendMessageW (pl, CB_SETCURSEL, 0, 0);
-
-    Ctl (L"BUTTON", L"", BS_GROUPBOX, 10, 186, 510, 112, ID_STARTBOX);
-    Ctl (L"STATIC", L"", 0, 22, 210, 100, 20, ID_STARTLABEL);
-    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 130, 206, 378, 300, ID_START);
-    Ctl (L"STATIC", L"", 0, 22, 240, 100, 20, ID_EPLABEL);
-    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 130, 236, 230, 300, ID_EPISODE);
-    Ctl (L"STATIC", L"", SS_RIGHT, 366, 240, 52, 20, ID_MAPLABEL);
-    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 424, 236, 84, 300, ID_MAP);
-    Ctl (L"STATIC", L"", 0, 22, 270, 100, 20, ID_DIFFLABEL);
-    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 130, 266, 378, 200, ID_DIFF);
-
-    Ctl (L"BUTTON", L"", BS_GROUPBOX, 10, 306, 510, 144, ID_RULESBOX);
-    Ctl (L"STATIC", L"", 0, 22, 330, 100, 20, ID_PROFLABEL);
-    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 130, 326, 378, 200, ID_PROFILE);
-    Ctl (L"STATIC", L"", 0, 22, 356, 490, 36, ID_SUMMARY);
-    Ctl (L"STATIC", L"", 0, 22, 356, 490, 36, ID_HOSTNOTE);
-    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 22, 396, 490, 22, ID_WEAPONSTAY);
-    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 22, 420, 490, 22, ID_TEAMEXIT);
-
-    Ctl (L"STATIC", L"", 0, 14, 458, 506, 50, ID_HELP);
-    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 518, 200, 24, ID_FULLSCREEN);
-    HWND play = Ctl (L"BUTTON", L"", BS_DEFPUSHBUTTON | WS_TABSTOP, 300, 514, 104, 32, ID_PLAY);
-    SendMessageW (play, WM_SETFONT, (WPARAM) bold, TRUE);
-    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 414, 514, 104, 32, ID_CLOSE);
-    Ctl (L"STATIC", L"", 0, 14, 554, 506, 36, ID_STATUS);
+    Ctl (L"STATIC", L"", 0, ID_EPLABEL, font);
+    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_EPISODE, font);
+    Ctl (L"STATIC", L"", SS_RIGHT, ID_DIFFLABEL, font);
+    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_DIFF, font);
+    Ctl (L"STATIC", L"", 0, ID_HOSTNOTE, font);
+    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, ID_MORE, font);
+    Ctl (L"STATIC", L"", 0, ID_MAPLABEL, font);
+    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_MAP, font);
+    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, ID_FULLSCREEN, font);
+    Ctl (L"STATIC", L"", SS_RIGHT, ID_LANGLABEL, font);
+    HWND l = Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_LANG, font);
+    SendMessageW (l, CB_ADDSTRING, 0, (LPARAM) L"Türkçe");
+    SendMessageW (l, CB_ADDSTRING, 0, (LPARAM) L"English");
+    SendMessageW (l, CB_SETCURSEL, lang, 0);
+    Ctl (L"STATIC", L"", 0, ID_PROFLABEL, font);
+    Ctl (L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_PROFILE, font);
+    Ctl (L"STATIC", L"", 0, ID_SUMMARY, font);
+    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, ID_WEAPONSTAY, font);
+    Ctl (L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, ID_TEAMEXIT, font);
+    Ctl (L"STATIC", L"", 0, ID_HELP, font);
+    Ctl (L"BUTTON", L"", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_PLAY, big);
+    Ctl (L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, ID_CLOSE, font);
+    Ctl (L"STATIC", L"", 0, ID_STATUS, font);
 }
 
 static LRESULT CALLBACK WndProc (HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -890,33 +1316,46 @@ static LRESULT CALLBACK WndProc (HWND h, UINT msg, WPARAM wp, LPARAM lp)
             const int id = LOWORD (wp), code = HIWORD (wp);
             if ((id == ID_PLAY && code == BN_CLICKED) || id == IDOK)
                 Launch ();
+            else if (id == ID_CONTINUE && code == BN_CLICKED)
+                Continue ();
             else if ((id == ID_CLOSE && code == BN_CLICKED) || id == IDCANCEL)
             {
                 SaveSettings ();
                 DestroyWindow (h);
             }
+            else if (id == ID_MORE && code == BN_CLICKED)
+            {
+                showMore = !showMore;
+                Layout ();
+            }
+            else if (id == ID_ADDMOD && code == BN_CLICKED)
+                RunModTool (0);
+            else if (id == ID_ADDMAP && code == BN_CLICKED)
+                RunModTool (1);
+            else if (id == ID_EDITOR && code == BN_CLICKED)
+                StartEditor (0);
             else if (id == ID_GAME && code == CBN_SELCHANGE)
             {
                 FillSub ();
                 FillEpisodes ();
                 FillStart ();
-                UpdateEnables ();
+                Layout ();
             }
             else if (id == ID_SUB && code == CBN_SELCHANGE)
             {
                 FillEpisodes ();
                 FillStart ();
-                UpdateEnables ();
+                Layout ();
             }
             else if ((id == ID_SPLIT || id == ID_HOST || id == ID_JOIN) &&
                 code == BN_CLICKED)
             {
                 FillStart ();
-                UpdateEnables ();
+                Layout ();
             }
             else if ((id == ID_START || id == ID_PLAYERS || id == ID_PROFILE) &&
                 code == CBN_SELCHANGE)
-                UpdateEnables ();
+                Layout ();
             else if (id == ID_LANG && code == CBN_SELCHANGE)
             {
                 lang = Sel (ID_LANG) == 1;
@@ -974,8 +1413,11 @@ int WINAPI wWinMain (HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     font = CreateFontIndirectW (&ncm.lfMessageFont);
     ncm.lfMessageFont.lfWeight = FW_BOLD;
     bold = CreateFontIndirectW (&ncm.lfMessageFont);
+    ncm.lfMessageFont.lfHeight = -MulDiv (12, dpi, 72);
+    big = CreateFontIndirectW (&ncm.lfMessageFont);
 
     FindGames ();
+    FindTools ();
 
     WNDCLASSW wc;
     memset (&wc, 0, sizeof (wc));
@@ -987,23 +1429,20 @@ int WINAPI wWinMain (HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     wc.lpszClassName = L"Wolf3DCoopLauncher";
     RegisterClassW (&wc);
 
-    RECT r = { 0, 0, S (530), S (594) };
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    AdjustWindowRect (&r, style, FALSE);
     wnd = CreateWindowExW (0, wc.lpszClassName, APPNAME, style,
-        CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
-        NULL, NULL, inst, NULL);
+        CW_USEDEFAULT, CW_USEDEFAULT, S (560), S (600), NULL, NULL, inst, NULL);
     /* your own icon: icon.ico next to the launcher (window and taskbar) */
     {
         wchar_t ico[MAX_PATH];
         swprintf (ico, MAX_PATH, L"%ls\\icon.ico", root);
         if (FileExists (ico))
         {
-            HICON big = (HICON) LoadImageW (NULL, ico, IMAGE_ICON,
+            HICON bigIcon = (HICON) LoadImageW (NULL, ico, IMAGE_ICON,
                 GetSystemMetrics (SM_CXICON), GetSystemMetrics (SM_CYICON), LR_LOADFROMFILE);
             HICON smallIcon = (HICON) LoadImageW (NULL, ico, IMAGE_ICON,
                 GetSystemMetrics (SM_CXSMICON), GetSystemMetrics (SM_CYSMICON), LR_LOADFROMFILE);
-            if (big) SendMessageW (wnd, WM_SETICON, ICON_BIG, (LPARAM) big);
+            if (bigIcon) SendMessageW (wnd, WM_SETICON, ICON_BIG, (LPARAM) bigIcon);
             if (smallIcon) SendMessageW (wnd, WM_SETICON, ICON_SMALL, (LPARAM) smallIcon);
         }
     }
